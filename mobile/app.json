@@ -6,7 +6,6 @@
     "orientation": "portrait",
     "scheme": "taxora",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
     "splash": {
       "backgroundColor": "#142B4A",
       "resizeMode": "contain"
@@ -47,7 +46,8 @@
         {
           "microphonePermission": "Taxora AI needs microphone access so you can ask tax questions by voice."
         }
-      ]
+      ],
+      "expo-audio"
     ],
     "experiments": {
       "typedRoutes": true
