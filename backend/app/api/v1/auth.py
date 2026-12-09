@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.config import settings
+from app.services.email_service import is_email_configured, send_password_reset_email
 from app.core.database import get_db
 from app.core.rate_limit import limiter
 from app.core.security import (
@@ -106,13 +107,21 @@ def refresh_token(payload: RefreshTokenRequest, db: Session = Depends(get_db)):
 
 @router.post("/forgot-password", response_model=ForgotPasswordResponse)
 @limiter.limit(settings.RATE_LIMIT_AUTH)
-def forgot_password(request: Request, payload: ForgotPasswordRequest, db: Session = Depends(get_db)):
+def forgot_password(
+    request: Request,
+    payload: ForgotPasswordRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     normalized_email = payload.email.strip().lower()
     user = db.query(User).filter(User.email == normalized_email).first()
     preview_token = None
     if user and user.is_active:
         token = create_password_reset_token(user.id, user.email)
-        if settings.ENVIRONMENT != "production":
+        if is_email_configured():
+            background_tasks.add_task(send_password_reset_email, user.email, token, user.language or "ar")
+        elif settings.ENVIRONMENT != "production":
+            # Development convenience only: no mail server, so hand the token back directly.
             preview_token = token
 
     return ForgotPasswordResponse(

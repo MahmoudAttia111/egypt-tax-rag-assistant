@@ -32,6 +32,7 @@ function RootNavigator() {
         <Stack.Screen name="onboarding" />
         <Stack.Screen name="(auth)/login" />
         <Stack.Screen name="(auth)/register" />
+        <Stack.Screen name="(auth)/forgot-password" />
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="conversations" options={{ headerShown: true, title: "Conversations" }} />
         <Stack.Screen name="article/[id]" options={{ headerShown: true, title: "Article Details" }} />

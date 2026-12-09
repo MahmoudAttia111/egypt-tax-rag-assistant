@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "@/contexts/ThemeContext";
@@ -12,12 +13,22 @@ import {
   ResetPasswordPage,
   SignUpPage,
 } from "@/pages/AuthPages";
-import { DashboardPage } from "@/pages/DashboardPage";
-import { AssistantPage } from "@/pages/AssistantPage";
-import { LawsExplorerPage } from "@/pages/LawsExplorerPage";
-import { SavedItemsPage } from "@/pages/SavedItemsPage";
-import { SettingsPage } from "@/pages/SettingsPage";
-import { AdminPage } from "@/pages/AdminPage";
+
+// Signed-in pages are split into their own chunks so the landing and login pages load quickly.
+const DashboardPage = lazy(() => import("@/pages/DashboardPage").then((m) => ({ default: m.DashboardPage })));
+const AssistantPage = lazy(() => import("@/pages/AssistantPage").then((m) => ({ default: m.AssistantPage })));
+const LawsExplorerPage = lazy(() => import("@/pages/LawsExplorerPage").then((m) => ({ default: m.LawsExplorerPage })));
+const SavedItemsPage = lazy(() => import("@/pages/SavedItemsPage").then((m) => ({ default: m.SavedItemsPage })));
+const SettingsPage = lazy(() => import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPage })));
+const AdminPage = lazy(() => import("@/pages/AdminPage").then((m) => ({ default: m.AdminPage })));
+
+function PageLoader() {
+  return (
+    <div className="flex min-h-[40vh] items-center justify-center">
+      <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#2563EB] border-t-transparent" />
+    </div>
+  );
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -30,6 +41,7 @@ const queryClient = new QueryClient({
 
 export function AppRoutes() {
   return (
+    <Suspense fallback={<PageLoader />}>
     <Routes>
       <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<LoginPage />} />
@@ -54,6 +66,7 @@ export function AppRoutes() {
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
   );
 }
 

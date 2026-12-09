@@ -51,3 +51,48 @@ def test_login_invalid_and_password_reset_flow(client):
 
     new_login = client.post("/api/v1/auth/login", json={"email": "reset@taxora.eg", "password": "NewPassword456!"})
     assert new_login.status_code == 200
+
+
+def test_forgot_password_emails_link_when_smtp_configured(client, monkeypatch):
+    from app.core.config import settings
+    from app.services import email_service
+
+    register_and_login(client, email="reset-mail@taxora.eg")
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=None):
+            sent.append(("connect", host, port))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def starttls(self):
+            pass
+
+        def login(self, user, password):
+            pass
+
+        def send_message(self, msg):
+            sent.append(("message", msg["To"], msg.get_content()))
+
+    monkeypatch.setattr(settings, "SMTP_HOST", "smtp.example.test")
+    monkeypatch.setattr(settings, "SMTP_FROM", "no-reply@taxora.eg")
+    monkeypatch.setattr(settings, "PASSWORD_RESET_URL", "https://app.taxora.eg/reset-password")
+    monkeypatch.setattr(email_service.smtplib, "SMTP", FakeSMTP)
+
+    r = client.post("/api/v1/auth/forgot-password", json={"email": "reset-mail@taxora.eg"})
+    assert r.status_code == 200
+    # With email delivery configured, the token is never returned in the response.
+    assert r.json()["reset_token_preview"] is None
+    messages = [s for s in sent if s[0] == "message"]
+    assert messages and messages[0][1] == "reset-mail@taxora.eg"
+    assert "https://app.taxora.eg/reset-password?token=" in messages[0][2]
+
+    # Unknown emails get the same response and no email.
+    sent.clear()
+    r = client.post("/api/v1/auth/forgot-password", json={"email": "nobody@taxora.eg"})
+    assert r.status_code == 200 and not sent

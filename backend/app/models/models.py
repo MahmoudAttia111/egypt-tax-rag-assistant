@@ -94,6 +94,9 @@ class Message(Base):
     score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     citations: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     notes: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    # How the user produced this message: text | voice | image (images/audio are never stored, only extracted text)
+    input_type: Mapped[str] = mapped_column(String(20), default="text", server_default="text", nullable=False)
+    attachments: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     conversation: Mapped["Conversation"] = relationship(back_populates="messages")

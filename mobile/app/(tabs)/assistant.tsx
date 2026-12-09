@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Share,
@@ -21,19 +23,43 @@ import { mobileApi } from "@/services/api";
 import { extractMobileApiError } from "@/services/apiClient";
 import { palette } from "@/constants/theme";
 import { StatusPill } from "@/components/StatusPill";
-import type { MessageItem } from "@/types/api";
+import { pickImage, useVoiceRecording, type MediaError } from "@/hooks/useMediaInput";
+import type { InputType, LocalMediaFile, MessageAttachment, MessageItem } from "@/types/api";
 
-const isArabic = (s: string) => /[\u0600-\u06FF]/.test(s);
+const isArabic = (s: string) => /[؀-ۿ]/.test(s);
+
+interface AskPayload {
+  question: string;
+  input_type: InputType;
+  attachments: MessageAttachment[];
+}
+
+interface ImageState {
+  file: LocalMediaFile;
+  extractedText: string | null;
+}
+
+function mediaErrorText(error: MediaError | null, ar: boolean): string | null {
+  if (error === "permission") return ar ? "يلزم منح الإذن من إعدادات الجهاز." : "Permission is required. Enable it in device settings.";
+  if (error === "too_large") return ar ? "حجم الصورة أكبر من 4 ميجابايت." : "Image is larger than 4 MB.";
+  if (error === "failed") return ar ? "تعذر تشغيل التسجيل. حاول مرة أخرى." : "Recording failed. Please try again.";
+  return null;
+}
 
 export default function MobileAssistantScreen() {
   const params = useLocalSearchParams<{ conversationId?: string }>();
   const router = useRouter();
   const queryClient = useQueryClient();
   const { language, colors } = useApp();
+  const ar = language === "ar";
 
   const [conversationId, setConversationId] = useState<string | undefined>(params.conversationId);
   const [input, setInput] = useState("");
-  const [lastFailedQuestion, setLastFailedQuestion] = useState<string | null>(null);
+  const [lastFailedPayload, setLastFailedPayload] = useState<AskPayload | null>(null);
+  const [image, setImage] = useState<ImageState | null>(null);
+  const [voiceTranscript, setVoiceTranscript] = useState<string | null>(null);
+  const [mediaError, setMediaError] = useState<MediaError | null>(null);
+  const voice = useVoiceRecording();
 
   useEffect(() => {
     if (params.conversationId) {
@@ -48,23 +74,43 @@ export default function MobileAssistantScreen() {
   });
 
   const askMutation = useMutation({
-    mutationFn: (q: string) =>
-      mobileApi.ask({
-        question: q,
-        conversation_id: conversationId,
-        language,
-      }),
+    mutationFn: (payload: AskPayload) =>
+      mobileApi.ask({ ...payload, conversation_id: conversationId, language }),
     onSuccess: (res) => {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      setLastFailedQuestion(null);
+      setLastFailedPayload(null);
       setConversationId(res.conversation_id);
       queryClient.invalidateQueries({ queryKey: ["mobile-conversation", res.conversation_id] });
       queryClient.invalidateQueries({ queryKey: ["mobile-dashboard"] });
       queryClient.invalidateQueries({ queryKey: ["mobile-conversations"] });
     },
-    onError: (_err, q) => {
+    onError: (_err, payload) => {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-      setLastFailedQuestion(q);
+      setLastFailedPayload(payload);
+    },
+  });
+
+  const extractMutation = useMutation({
+    mutationFn: (file: LocalMediaFile) => mobileApi.extractImage(file),
+    onSuccess: (res, file) => {
+      setImage((prev) => (prev && prev.file.uri === file.uri ? { ...prev, extractedText: res.text } : prev));
+    },
+  });
+
+  const transcribeMutation = useMutation({
+    mutationFn: (file: LocalMediaFile) => mobileApi.transcribe(file, language),
+    onSuccess: (res) => {
+      Haptics.selectionAsync().catch(() => {});
+      setVoiceTranscript(res.text);
+      setInput((prev) => (prev.trim() ? `${prev.trim()} ${res.text}` : res.text));
+    },
+  });
+
+  const feedbackMutation = useMutation({
+    mutationFn: (payload: { message_id: string; rating: "helpful" | "not_helpful" }) => mobileApi.submitFeedback(payload),
+    onSuccess: () => {
+      Haptics.selectionAsync().catch(() => {});
+      queryClient.invalidateQueries({ queryKey: ["mobile-conversation", conversationId] });
     },
   });
 
@@ -89,12 +135,62 @@ export default function MobileAssistantScreen() {
     },
   });
 
-  const handleSend = (text?: string) => {
-    const q = (text ?? input).trim();
-    if (!q || askMutation.isPending) return;
+  const attachImage = async (source: "camera" | "library") => {
+    setMediaError(null);
+    const { file, error } = await pickImage(source);
+    if (error) setMediaError(error);
+    if (!file) return;
+    setImage({ file, extractedText: null });
+    extractMutation.reset();
+    extractMutation.mutate(file);
+  };
+
+  const chooseImageSource = () => {
+    Alert.alert(ar ? "إرفاق صورة" : "Attach image", ar ? "صوّر مستنداً ضريبياً أو اختر صورة" : "Photograph a tax document or choose a photo", [
+      { text: ar ? "الكاميرا" : "Camera", onPress: () => attachImage("camera") },
+      { text: ar ? "معرض الصور" : "Photo library", onPress: () => attachImage("library") },
+      { text: ar ? "إلغاء" : "Cancel", style: "cancel" },
+    ]);
+  };
+
+  const toggleRecording = async () => {
+    setMediaError(null);
+    if (voice.isRecording) {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      const file = await voice.stop();
+      if (file) transcribeMutation.mutate(file);
+      return;
+    }
+    const started = await voice.start((file) => {
+      if (file) transcribeMutation.mutate(file);
+    });
+    if (started) Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+  };
+
+  const busy =
+    askMutation.isPending || extractMutation.isPending || transcribeMutation.isPending || voice.isRecording;
+  const imageReady = Boolean(image?.extractedText);
+  const canSend = !busy && (input.trim().length >= 2 || imageReady);
+
+  const sendPayload = (payload: AskPayload) => {
+    if (askMutation.isPending) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    if (!text) setInput("");
-    askMutation.mutate(q);
+    askMutation.mutate(payload);
+  };
+
+  const handleSend = () => {
+    if (!canSend) return;
+    const question = input.trim();
+    const attachments: MessageAttachment[] = [];
+    if (image?.extractedText) {
+      attachments.push({ kind: "image", extracted_text: image.extractedText, filename: image.file.name });
+    }
+    const usedVoice = Boolean(voiceTranscript && question.includes(voiceTranscript.trim()));
+    if (usedVoice && voiceTranscript) attachments.push({ kind: "voice", extracted_text: voiceTranscript });
+    sendPayload({ question, input_type: image ? "image" : usedVoice ? "voice" : "text", attachments });
+    setInput("");
+    setVoiceTranscript(null);
+    setImage(null);
   };
 
   const handleCopy = async (content: string) => {
@@ -105,11 +201,15 @@ export default function MobileAssistantScreen() {
   const handleShare = async (msg: MessageItem) => {
     const refs = msg.citations.map((c) => c.ref).join(", ");
     await Share.share({
-      message: `${msg.content}${refs ? `\n\nLegal References: ${refs}` : ""}\n\n— Taxora AI`,
+      message: `${msg.content}${refs ? `\n\n${ar ? "المراجع القانونية" : "Legal References"}: ${refs}` : ""}\n\n— Taxora AI`,
     });
   };
 
   const messages = convDetail?.messages || [];
+  const errorText =
+    mediaErrorText(mediaError || voice.error, ar) ||
+    (extractMutation.isError ? extractMobileApiError(extractMutation.error) : null) ||
+    (transcribeMutation.isError ? extractMobileApiError(transcribeMutation.error) : null);
 
   return (
     <KeyboardAvoidingView
@@ -121,28 +221,25 @@ export default function MobileAssistantScreen() {
       <View style={[styles.topBar, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
         <TouchableOpacity onPress={() => router.push("/conversations")} style={styles.topBtn}>
           <Ionicons name="time-outline" size={18} color={palette.secondary} />
-          <Text style={{ color: palette.secondary, fontSize: 12, fontWeight: "700" }}>
-            {language === "ar" ? "السجل" : "History"}
-          </Text>
+          <Text style={{ color: palette.secondary, fontSize: 12, fontWeight: "700" }}>{ar ? "السجل" : "History"}</Text>
         </TouchableOpacity>
         <TouchableOpacity
           onPress={() => {
             setConversationId(undefined);
             setInput("");
+            setImage(null);
           }}
           style={styles.topBtn}
         >
           <Ionicons name="add-circle-outline" size={18} color={palette.accent} />
-          <Text style={{ color: palette.accent, fontSize: 12, fontWeight: "700" }}>
-            {language === "ar" ? "محادثة جديدة" : "New Chat"}
-          </Text>
+          <Text style={{ color: palette.accent, fontSize: 12, fontWeight: "700" }}>{ar ? "محادثة جديدة" : "New Chat"}</Text>
         </TouchableOpacity>
       </View>
 
       {/* Disclaimer */}
       <View style={[styles.disclaimerBar, { backgroundColor: colors.surfaceMuted }]}>
         <Text style={{ color: colors.textMuted, fontSize: 11 }}>
-          {language === "ar"
+          {ar
             ? "إجابات معلوماتية مبنية على القوانين المفهرسة ولا تغني عن مستشار ضريبي."
             : "Informational AI analysis grounded in indexed tax laws; not formal legal advice."}
         </Text>
@@ -160,24 +257,33 @@ export default function MobileAssistantScreen() {
           ListEmptyComponent={
             <View style={styles.emptyBox}>
               <Ionicons name="sparkles-outline" size={40} color={palette.secondary} />
-              <Text style={[styles.emptyTitle, { color: colors.text }]}>
-                {language === "ar" ? "اسأل Taxora AI" : "Ask Taxora AI"}
-              </Text>
+              <Text style={[styles.emptyTitle, { color: colors.text }]}>{ar ? "اسأل Taxora AI" : "Ask Taxora AI"}</Text>
               <Text style={{ color: colors.textMuted, fontSize: 13, textAlign: "center" }}>
-                {language === "ar"
-                  ? "اكتب سؤالك الضريبي بالعربية أو الإنجليزية"
-                  : "Ask any question about Egyptian tax laws 5/2025 or 6/2025"}
+                {ar
+                  ? "اكتب سؤالك أو سجّله بصوتك أو أرفق صورة مستند ضريبي"
+                  : "Type, speak, or attach a photo of a tax document"}
               </Text>
             </View>
           }
           renderItem={({ item }) => {
             const rtl = isArabic(item.content);
             if (item.role === "user") {
+              const img = item.attachments?.find((a) => a.kind === "image");
               return (
                 <View style={styles.userBubble}>
-                  <Text style={[styles.userText, { textAlign: rtl ? "right" : "left" }]}>
-                    {item.content}
-                  </Text>
+                  <Text style={[styles.userText, { textAlign: rtl ? "right" : "left" }]}>{item.content}</Text>
+                  {(item.input_type === "image" || item.input_type === "voice") && (
+                    <View style={styles.userMeta}>
+                      <Ionicons name={item.input_type === "image" ? "image-outline" : "mic-outline"} size={12} color="#CBD5E1" />
+                      <Text style={styles.userMetaText} numberOfLines={2}>
+                        {item.input_type === "image"
+                          ? `${img?.filename || (ar ? "صورة مرفقة" : "Attached image")}${img ? ` — ${img.extracted_text}` : ""}`
+                          : ar
+                            ? "سؤال صوتي"
+                            : "Voice question"}
+                      </Text>
+                    </View>
+                  )}
                 </View>
               );
             }
@@ -186,43 +292,72 @@ export default function MobileAssistantScreen() {
               <View style={[styles.aiCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                 <View style={styles.aiHeader}>
                   <Text style={{ color: palette.secondary, fontSize: 11, fontWeight: "800" }}>
-                    {language === "ar" ? "شرح الذكاء الاصطناعي" : "AI EXPLANATION"}
+                    {ar ? "شرح الذكاء الاصطناعي" : "AI EXPLANATION"}
                   </Text>
                   <StatusPill status={item.status} language={language} />
                 </View>
 
-                <Text
-                  style={[
-                    styles.aiText,
-                    { color: colors.text, textAlign: rtl ? "right" : "left" },
-                  ]}
-                >
-                  {item.content}
-                </Text>
+                <Text style={[styles.aiText, { color: colors.text, textAlign: rtl ? "right" : "left" }]}>{item.content}</Text>
+
+                {item.notes.length > 0 && (
+                  <View style={styles.notesBox}>
+                    {item.notes.map((n, idx) => (
+                      <Text key={idx} style={[styles.noteText, { textAlign: isArabic(n) ? "right" : "left" }]}>
+                        • {n}
+                      </Text>
+                    ))}
+                  </View>
+                )}
 
                 {item.citations.length > 0 && (
                   <View style={[styles.citSection, { borderTopColor: colors.border }]}>
                     <Text style={{ color: colors.textMuted, fontSize: 11, fontWeight: "700", marginBottom: 6 }}>
-                      {language === "ar" ? "المراجع القانونية الرسمية" : "OFFICIAL CITATIONS"}
+                      {ar ? "المراجع القانونية الرسمية" : "OFFICIAL CITATIONS"}
                     </Text>
                     {item.citations.map((c, idx) => (
-                      <View
+                      <TouchableOpacity
                         key={idx}
+                        disabled={!c.article_id}
+                        onPress={() => c.article_id && router.push(`/article/${c.article_id}`)}
                         style={[styles.citCard, { backgroundColor: colors.surfaceMuted }]}
                       >
-                        <Text style={{ color: colors.text, fontWeight: "700", fontSize: 12 }}>
-                          {c.ref}
-                        </Text>
+                        <View style={styles.citHeader}>
+                          <Text style={{ color: colors.text, fontWeight: "700", fontSize: 12, flex: 1 }}>{c.ref}</Text>
+                          <StatusPill status={c.status} language={language} />
+                        </View>
                         <Text style={{ color: colors.textMuted, fontSize: 11 }}>
-                          {c.effective_from ? `From: ${c.effective_from}` : ""}{" "}
-                          {c.effective_to ? `• To: ${c.effective_to}` : ""}
+                          {c.effective_from ? `${ar ? "سارية من" : "From"}: ${c.effective_from}` : ""}
+                          {c.effective_to ? ` • ${ar ? "حتى" : "To"}: ${c.effective_to}` : ""}
                         </Text>
-                      </View>
+                      </TouchableOpacity>
                     ))}
                   </View>
                 )}
 
                 <View style={styles.actionsRow}>
+                  <TouchableOpacity
+                    onPress={() => feedbackMutation.mutate({ message_id: item.id, rating: "helpful" })}
+                    style={styles.actionBtn}
+                    accessibilityLabel={ar ? "مفيدة" : "Helpful"}
+                  >
+                    <Ionicons
+                      name={item.feedback_rating === "helpful" ? "thumbs-up" : "thumbs-up-outline"}
+                      size={16}
+                      color={item.feedback_rating === "helpful" ? "#059669" : colors.textMuted}
+                    />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => feedbackMutation.mutate({ message_id: item.id, rating: "not_helpful" })}
+                    style={styles.actionBtn}
+                    accessibilityLabel={ar ? "غير مفيدة" : "Not helpful"}
+                  >
+                    <Ionicons
+                      name={item.feedback_rating === "not_helpful" ? "thumbs-down" : "thumbs-down-outline"}
+                      size={16}
+                      color={item.feedback_rating === "not_helpful" ? "#E11D48" : colors.textMuted}
+                    />
+                  </TouchableOpacity>
+                  <View style={{ flex: 1 }} />
                   <TouchableOpacity onPress={() => handleCopy(item.content)} style={styles.actionBtn}>
                     <Ionicons name="copy-outline" size={16} color={colors.textMuted} />
                   </TouchableOpacity>
@@ -243,40 +378,104 @@ export default function MobileAssistantScreen() {
         <View style={styles.loadingRow}>
           <ActivityIndicator size="small" color={palette.secondary} />
           <Text style={{ color: colors.textMuted, fontSize: 12 }}>
-            {language === "ar" ? "جاري تحليل المواد القانونية..." : "Analyzing Egyptian tax articles..."}
+            {ar ? "جاري تحليل المواد القانونية..." : "Analyzing Egyptian tax articles..."}
           </Text>
         </View>
       )}
 
       {askMutation.isError && (
         <View style={styles.errorBanner}>
-          <Text style={{ color: "#BE123C", fontSize: 12, flex: 1 }}>
-            {extractMobileApiError(askMutation.error)}
-          </Text>
-          {lastFailedQuestion && (
-            <TouchableOpacity onPress={() => handleSend(lastFailedQuestion)}>
-              <Text style={{ color: palette.secondary, fontWeight: "700", fontSize: 12 }}>
-                {language === "ar" ? "إعادة" : "Retry"}
-              </Text>
+          <Text style={{ color: "#BE123C", fontSize: 12, flex: 1 }}>{extractMobileApiError(askMutation.error)}</Text>
+          {lastFailedPayload && (
+            <TouchableOpacity onPress={() => sendPayload(lastFailedPayload)}>
+              <Text style={{ color: palette.secondary, fontWeight: "700", fontSize: 12 }}>{ar ? "إعادة" : "Retry"}</Text>
             </TouchableOpacity>
           )}
         </View>
       )}
 
+      {errorText && (
+        <View style={styles.errorBanner}>
+          <Text style={{ color: "#BE123C", fontSize: 12, flex: 1 }}>{errorText}</Text>
+        </View>
+      )}
+
+      {/* Image attachment preview */}
+      {image && (
+        <View style={[styles.attachRow, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
+          <Image source={{ uri: image.file.uri }} style={styles.thumb} />
+          <View style={{ flex: 1 }}>
+            {extractMutation.isPending ? (
+              <View style={styles.inlineRow}>
+                <ActivityIndicator size="small" color={palette.secondary} />
+                <Text style={{ color: colors.textMuted, fontSize: 12 }}>{ar ? "جاري قراءة الصورة..." : "Reading image..."}</Text>
+              </View>
+            ) : (
+              <Text
+                numberOfLines={3}
+                style={{ color: colors.text, fontSize: 12, textAlign: image.extractedText && isArabic(image.extractedText) ? "right" : "left" }}
+              >
+                {image.extractedText ?? ""}
+              </Text>
+            )}
+          </View>
+          <TouchableOpacity onPress={() => setImage(null)} accessibilityLabel={ar ? "إزالة المرفق" : "Remove attachment"}>
+            <Ionicons name="close-circle" size={20} color={colors.textMuted} />
+          </TouchableOpacity>
+        </View>
+      )}
+
       {/* Input */}
       <View style={[styles.inputRow, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
+        <TouchableOpacity
+          onPress={chooseImageSource}
+          disabled={busy}
+          style={[styles.iconBtn, { opacity: busy ? 0.4 : 1 }]}
+          accessibilityLabel={ar ? "إرفاق صورة" : "Attach image"}
+        >
+          <Ionicons name="image-outline" size={22} color={palette.secondary} />
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={toggleRecording}
+          disabled={askMutation.isPending || transcribeMutation.isPending || extractMutation.isPending}
+          style={[styles.iconBtn, voice.isRecording && styles.recordingBtn]}
+          accessibilityLabel={voice.isRecording ? (ar ? "إيقاف التسجيل" : "Stop recording") : ar ? "تسجيل صوتي" : "Record voice"}
+        >
+          {transcribeMutation.isPending ? (
+            <ActivityIndicator size="small" color={palette.secondary} />
+          ) : (
+            <Ionicons name={voice.isRecording ? "stop" : "mic-outline"} size={22} color={voice.isRecording ? "#FFFFFF" : palette.secondary} />
+          )}
+        </TouchableOpacity>
         <TextInput
-          style={[styles.input, { color: colors.text, borderColor: colors.border }]}
+          style={[
+            styles.input,
+            { color: colors.text, borderColor: colors.border, textAlign: input ? (isArabic(input) ? "right" : "left") : ar ? "right" : "left" },
+          ]}
           value={input}
           onChangeText={setInput}
-          placeholder={language === "ar" ? "اكتب سؤالك هنا..." : "Ask a tax question..."}
+          editable={!voice.isRecording}
+          placeholder={
+            voice.isRecording
+              ? ar
+                ? "جاري التسجيل... اضغط للإيقاف"
+                : "Recording... tap stop when done"
+              : transcribeMutation.isPending
+                ? ar
+                  ? "جاري تحويل الصوت لنص..."
+                  : "Transcribing..."
+                : ar
+                  ? "اكتب سؤالك هنا..."
+                  : "Ask a tax question..."
+          }
           placeholderTextColor={colors.textMuted}
           multiline
         />
         <TouchableOpacity
-          style={[styles.sendBtn, { opacity: input.trim() && !askMutation.isPending ? 1 : 0.5 }]}
-          onPress={() => handleSend()}
-          disabled={!input.trim() || askMutation.isPending}
+          style={[styles.sendBtn, { opacity: canSend ? 1 : 0.5 }]}
+          onPress={handleSend}
+          disabled={!canSend}
+          accessibilityLabel={ar ? "إرسال" : "Send"}
         >
           <Ionicons name="send" size={18} color="#FFFFFF" />
         </TouchableOpacity>
@@ -306,12 +505,25 @@ const styles = StyleSheet.create({
     maxWidth: "85%",
   },
   userText: { color: "#FFFFFF", fontSize: 14, lineHeight: 20 },
+  userMeta: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginTop: 6,
+    paddingTop: 6,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(255,255,255,0.3)",
+  },
+  userMetaText: { color: "#CBD5E1", fontSize: 11, flex: 1 },
   aiCard: { borderRadius: 16, borderWidth: 1, padding: 14, gap: 8 },
   aiHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   aiText: { fontSize: 14, lineHeight: 22 },
+  notesBox: { backgroundColor: "#FFFBEB", borderRadius: 10, padding: 8, gap: 4 },
+  noteText: { color: "#92400E", fontSize: 12, lineHeight: 18 },
   citSection: { borderTopWidth: 1, paddingTop: 8, gap: 6 },
-  citCard: { borderRadius: 10, padding: 8 },
-  actionsRow: { flexDirection: "row", justifyContent: "flex-end", gap: 14, paddingTop: 4 },
+  citCard: { borderRadius: 10, padding: 8, gap: 3 },
+  citHeader: { flexDirection: "row", alignItems: "center", gap: 6 },
+  actionsRow: { flexDirection: "row", alignItems: "center", gap: 14, paddingTop: 4 },
   actionBtn: { padding: 4 },
   loadingRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingBottom: 6 },
   errorBanner: {
@@ -320,16 +532,22 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFF1F2",
     padding: 10,
     marginHorizontal: 12,
+    marginBottom: 6,
     borderRadius: 10,
     gap: 8,
   },
+  attachRow: { flexDirection: "row", alignItems: "center", gap: 10, padding: 10, borderTopWidth: 1 },
+  thumb: { width: 48, height: 48, borderRadius: 8 },
+  inlineRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   inputRow: {
     flexDirection: "row",
     alignItems: "flex-end",
-    gap: 8,
+    gap: 6,
     padding: 10,
     borderTopWidth: 1,
   },
+  iconBtn: { width: 40, height: 44, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  recordingBtn: { backgroundColor: "#E11D48" },
   input: {
     flex: 1,
     minHeight: 42,

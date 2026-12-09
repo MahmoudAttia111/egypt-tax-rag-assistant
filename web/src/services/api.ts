@@ -11,8 +11,10 @@ import type {
   ConversationSummary,
   DashboardSummary,
   IngestionJobItem,
+  InputType,
   Language,
   LawSummary,
+  MessageAttachment,
   PaginatedArticlesResponse,
   SavedAnswerItem,
   ThemeMode,
@@ -43,8 +45,37 @@ export const authApi = {
 };
 
 export const chatApi = {
-  ask: (data: { question: string; conversation_id?: string; language?: Language; as_of_date?: string }) =>
-    apiClient.post<ChatAskResponse>("/api/v1/chat/ask", data).then((r) => r.data),
+  ask: (data: {
+    question: string;
+    conversation_id?: string;
+    language?: Language;
+    as_of_date?: string;
+    input_type?: InputType;
+    attachments?: MessageAttachment[];
+  }) => apiClient.post<ChatAskResponse>("/api/v1/chat/ask", data).then((r) => r.data),
+
+  transcribe: (file: Blob, filename: string, language?: Language) => {
+    const form = new FormData();
+    form.append("file", file, filename);
+    if (language) form.append("language", language);
+    return apiClient
+      .post<{ text: string }>("/api/v1/chat/transcribe", form, {
+        headers: { "Content-Type": "multipart/form-data" },
+        timeout: 90000,
+      })
+      .then((r) => r.data);
+  },
+
+  extractImage: (file: File) => {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    return apiClient
+      .post<{ text: string }>("/api/v1/chat/extract-image", form, {
+        headers: { "Content-Type": "multipart/form-data" },
+        timeout: 90000,
+      })
+      .then((r) => r.data);
+  },
 
   listConversations: () =>
     apiClient.get<ConversationSummary[]>("/api/v1/chat/conversations").then((r) => r.data),

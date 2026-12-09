@@ -1,0 +1,12 @@
+.git
+.venv
+venv
+**/__pycache__
+**/.pytest_cache
+.env
+dev-test-account.txt
+data/*.db
+web/node_modules
+web/dist
+mobile
+docs

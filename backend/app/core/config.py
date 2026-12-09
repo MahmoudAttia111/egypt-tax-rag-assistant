@@ -34,6 +34,15 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     PASSWORD_RESET_EXPIRE_MINUTES: int = 30
 
+    # Email delivery for password reset links (optional; without SMTP, tokens are only previewed in non-production)
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM: str = ""
+    SMTP_USE_TLS: bool = True
+    PASSWORD_RESET_URL: str = "http://localhost:5173/reset-password"
+
     # CORS
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://localhost:8081,http://localhost:19006"
 
@@ -46,6 +55,13 @@ class Settings(BaseSettings):
     LLM_API_KEY: str = ""
     LLM_BASE_URL: str = "https://api.groq.com/openai/v1"
     LLM_MODEL: str = "openai/gpt-oss-20b"
+
+    # Multimodal input (voice + image) — served by the same OpenAI-compatible provider (Groq)
+    LLM_TRANSCRIBE_MODEL: str = "whisper-large-v3-turbo"
+    LLM_VISION_MODEL: str = "meta-llama/llama-4-scout-17b-16e-instruct"
+    MAX_AUDIO_UPLOAD_MB: int = 20
+    MAX_IMAGE_UPLOAD_MB: int = 4
+    RATE_LIMIT_MEDIA: str = "15/minute"
 
     # Paths
     DATA_DIR: Path = DATA_DIR
@@ -66,6 +82,14 @@ class Settings(BaseSettings):
     def normalize_db_url(cls, v: str) -> str:
         if v.startswith("postgres://"):
             return v.replace("postgres://", "postgresql+psycopg2://", 1)
+        # Relative SQLite paths (e.g. sqlite:///./data/taxora.db) are resolved against the repo root,
+        # so the API works no matter which directory it is started from.
+        prefix = "sqlite:///"
+        if v.startswith(prefix) and v != "sqlite:///:memory:":
+            raw = v[len(prefix):]
+            path = Path(raw)
+            if not path.is_absolute() and not (len(raw) > 1 and raw[1] == ":"):
+                return f"{prefix}{(REPO_ROOT / path).resolve().as_posix()}"
         return v
 
 

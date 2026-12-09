@@ -24,13 +24,30 @@
         "backgroundColor": "#142B4A"
       },
       "permissions": [
-        "NOTIFICATIONS"
+        "NOTIFICATIONS",
+        "CAMERA",
+        "RECORD_AUDIO"
       ]
     },
     "plugins": [
       "expo-router",
       "expo-secure-store",
-      "expo-notifications"
+      "expo-notifications",
+      "expo-asset",
+      "expo-font",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Taxora AI needs access to your photos so you can attach a tax document image to your question.",
+          "cameraPermission": "Taxora AI needs camera access so you can photograph a tax document and ask about it."
+        }
+      ],
+      [
+        "expo-av",
+        {
+          "microphonePermission": "Taxora AI needs microphone access so you can ask tax questions by voice."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

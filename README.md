@@ -18,6 +18,8 @@ egypt-tax-rag-assistant/
 
 ## Quick Start (Local Development)
 
+> **Setting up on a new machine?** Follow the full step-by-step guide in [`docs/RUNNING.md`](docs/RUNNING.md) (backend, web, mobile, Docker, troubleshooting).
+
 ### 1. Environment Configuration
 ```bash
 cp .env.example .env
@@ -29,6 +31,7 @@ cp .env.example .env
 python -m venv .venv --system-site-packages
 # Windows PowerShell: .\.venv\Scripts\Activate.ps1
 # Linux/macOS: source .venv/bin/activate
+pip install torch --index-url https://download.pytorch.org/whl/cpu  # CPU-only, much smaller
 pip install -r backend/requirements.txt
 
 # Run migrations (from backend/)
@@ -55,6 +58,17 @@ cp .env.example .env
 npm install
 npx expo start
 ```
+
+## Asking by Voice or Image
+
+In the AI assistant (web and mobile) users can type a question, **record it by voice**, or **attach an image**
+(for example a photo of a tax notice). The backend turns voice into text with Groq Whisper and reads the text in
+images with a Groq vision model, using the same `LLM_API_KEY`. That text is then answered by the existing RAG engine,
+so legal citations still come only from the indexed laws. Images and audio are never stored. See `docs/API_DOCS.md`.
+
+- Web: microphone recording needs HTTPS (or `localhost`) and browser microphone permission.
+- Mobile: camera, photo library and microphone permissions are declared in `mobile/app.json`; rebuild the native app after changing them.
+- Optional: set `LLM_TRANSCRIBE_MODEL` / `LLM_VISION_MODEL` to other models your provider offers.
 
 ## Running Tests
 

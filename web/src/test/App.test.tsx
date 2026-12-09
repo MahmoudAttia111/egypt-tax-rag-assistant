@@ -244,4 +244,47 @@ describe("Taxora AI Web Application", () => {
       expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
     });
   });
+
+  it("attaches an image, shows the extracted text and sends it with the question", async () => {
+    localStorage.setItem("taxora_language", "en");
+    tokenStorage.setTokens("access-123", "refresh-123");
+    vi.spyOn(authApi, "me").mockResolvedValue({
+      id: "u1",
+      email: "accountant@taxora.eg",
+      full_name: "Nadia Adel",
+      role: "user",
+      is_active: true,
+      language: "en",
+      theme: "light",
+      notifications_enabled: true,
+      email_updates_enabled: true,
+      created_at: new Date().toISOString(),
+    });
+    vi.spyOn(chatApi, "listConversations").mockResolvedValue([]);
+    const extractSpy = vi.spyOn(chatApi, "extractImage").mockResolvedValue({ text: "Tax notice: dividend distribution 2025" });
+    const askSpy = vi.spyOn(chatApi, "ask").mockRejectedValue(new Error("stop here"));
+    globalThis.URL.createObjectURL = vi.fn(() => "blob:preview");
+    globalThis.URL.revokeObjectURL = vi.fn();
+
+    renderWithProviders("/assistant");
+    const user = userEvent.setup();
+    await screen.findByPlaceholderText(/Ask about Egyptian tax rates/i);
+
+    const file = new File([new Uint8Array([137, 80, 78, 71])], "notice.png", { type: "image/png" });
+    await user.upload(screen.getByTestId("image-input"), file);
+
+    expect(await screen.findByText(/dividend distribution 2025/)).toBeInTheDocument();
+    expect(extractSpy).toHaveBeenCalledWith(file);
+
+    await user.click(document.querySelector('button[type="submit"]') as HTMLButtonElement);
+    await waitFor(() => {
+      expect(askSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          question: "",
+          input_type: "image",
+          attachments: [{ kind: "image", extracted_text: "Tax notice: dividend distribution 2025", filename: "notice.png" }],
+        })
+      );
+    });
+  });
 });

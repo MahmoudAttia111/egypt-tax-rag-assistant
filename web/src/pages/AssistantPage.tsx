@@ -8,11 +8,12 @@ import {
   Check,
   Copy,
   Edit2,
+  ImageIcon,
   Loader2,
   MessageSquarePlus,
+  Mic,
   RefreshCw,
   Scale,
-  Send,
   ShieldAlert,
   Sparkles,
   ThumbsDown,
@@ -28,6 +29,35 @@ import type { CitationItem, MessageItem } from "@/types/api";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { StatusBadge } from "@/components/StatusBadge";
+import { ChatComposer, type ComposerPayload } from "@/components/ChatComposer";
+
+function UserAttachments({ msg }: { msg: MessageItem }) {
+  const { language } = useLanguage();
+  const [open, setOpen] = useState(false);
+  const attachments = msg.attachments || [];
+  if (msg.input_type !== "image" && msg.input_type !== "voice") return null;
+  const image = attachments.find((a) => a.kind === "image");
+  return (
+    <div className="mt-2 border-t border-white/20 pt-2 text-[11px] text-white/80">
+      <span className="inline-flex items-center gap-1 font-semibold">
+        {msg.input_type === "image" ? <ImageIcon className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
+        {msg.input_type === "image"
+          ? image?.filename || (language === "ar" ? "صورة مرفقة" : "Attached image")
+          : t(language, "transcribedFromVoice")}
+      </span>
+      {image && (
+        <button type="button" onClick={() => setOpen((v) => !v)} className="ms-2 underline">
+          {open ? (language === "ar" ? "إخفاء" : "Hide") : t(language, "extractedFromImage")}
+        </button>
+      )}
+      {open && image && (
+        <p dir={isArabicText(image.extracted_text) ? "rtl" : "ltr"} className="mt-1 whitespace-pre-wrap text-white/90">
+          {image.extracted_text}
+        </p>
+      )}
+    </div>
+  );
+}
 
 const STARTER_PROMPTS_AR = [
   "مشروعي حجم أعماله السنوي 3 مليون جنيه، نسبة الضريبة كام؟",
@@ -108,8 +138,7 @@ export function AssistantPage() {
   const queryClient = useQueryClient();
   const { language } = useLanguage();
 
-  const [input, setInput] = useState("");
-  const [lastFailedQuestion, setLastFailedQuestion] = useState<string | null>(null);
+  const [lastFailedPayload, setLastFailedPayload] = useState<ComposerPayload | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
   const [editingConvId, setEditingConvId] = useState<string | null>(null);
@@ -132,14 +161,14 @@ export function AssistantPage() {
   }, [activeConv?.messages.length]);
 
   const askMutation = useMutation({
-    mutationFn: (question: string) =>
+    mutationFn: (payload: ComposerPayload) =>
       chatApi.ask({
-        question,
+        ...payload,
         conversation_id: conversationId,
         language,
       }),
     onSuccess: (res) => {
-      setLastFailedQuestion(null);
+      setLastFailedPayload(null);
       queryClient.invalidateQueries({ queryKey: ["conversations"] });
       queryClient.invalidateQueries({ queryKey: ["user-dashboard"] });
       if (!conversationId) {
@@ -148,8 +177,8 @@ export function AssistantPage() {
         queryClient.invalidateQueries({ queryKey: ["conversation", conversationId] });
       }
     },
-    onError: (_err, question) => {
-      setLastFailedQuestion(question);
+    onError: (_err, payload) => {
+      setLastFailedPayload(payload);
     },
   });
 
@@ -200,11 +229,9 @@ export function AssistantPage() {
     },
   });
 
-  const handleSend = (text?: string) => {
-    const q = (text ?? input).trim();
-    if (!q || askMutation.isPending) return;
-    if (!text) setInput("");
-    askMutation.mutate(q);
+  const handleSend = (payload: ComposerPayload) => {
+    if (askMutation.isPending) return;
+    askMutation.mutate(payload);
   };
 
   const handleCopy = async (id: string, text: string) => {
@@ -346,7 +373,7 @@ export function AssistantPage() {
                   <button
                     key={prompt}
                     type="button"
-                    onClick={() => handleSend(prompt)}
+                    onClick={() => handleSend({ question: prompt, input_type: "text", attachments: [] })}
                     dir={isArabicText(prompt) ? "rtl" : "ltr"}
                     className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-start text-xs font-medium text-slate-700 transition hover:border-[#2563EB] hover:bg-blue-50/50 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-200 dark:hover:border-blue-500"
                   >
@@ -366,6 +393,7 @@ export function AssistantPage() {
                       className="max-w-[82%] rounded-2xl rounded-te-sm bg-[#142B4A] px-4 py-3 text-sm leading-relaxed text-white shadow-sm dark:bg-[#2563EB]"
                     >
                       {msg.content}
+                      <UserAttachments msg={msg} />
                     </div>
                   </div>
                 );
@@ -492,11 +520,11 @@ export function AssistantPage() {
                 <AlertCircle className="h-4 w-4 shrink-0" />
                 <span>{extractApiError(askMutation.error)}</span>
               </div>
-              {lastFailedQuestion && (
+              {lastFailedPayload && (
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => handleSend(lastFailedQuestion)}
+                  onClick={() => handleSend(lastFailedPayload)}
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   <span>{t(language, "retry")}</span>
@@ -508,35 +536,8 @@ export function AssistantPage() {
           <div ref={messagesEndRef} />
         </div>
 
-        {/* Input Form */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleSend();
-          }}
-          className="border-t border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-[#111C30] sm:p-4"
-        >
-          <div className="flex items-end gap-2">
-            <textarea
-              rows={2}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSend();
-                }
-              }}
-              dir={input ? (isArabicText(input) ? "rtl" : "ltr") : language === "ar" ? "rtl" : "ltr"}
-              placeholder={t(language, "askPlaceholder")}
-              className="flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-[#1E293B] focus:border-[#2563EB] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-            <Button type="submit" size="lg" disabled={!input.trim() || askMutation.isPending}>
-              <Send className="h-4 w-4" />
-              <span className="hidden sm:inline">{t(language, "send")}</span>
-            </Button>
-          </div>
-        </form>
+        {/* Input: text, image or voice */}
+        <ChatComposer language={language} isSending={askMutation.isPending} onSend={handleSend} />
       </section>
     </div>
   );
