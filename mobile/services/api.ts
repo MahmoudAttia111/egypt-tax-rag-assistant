@@ -7,13 +7,23 @@ import type {
   ConversationDetail,
   ConversationSummary,
   DashboardSummary,
+  InputType,
   Language,
+  LocalMediaFile,
+  MessageAttachment,
   LawSummary,
   PaginatedArticlesResponse,
   SavedAnswerItem,
   ThemeMode,
   User,
 } from "@/types/api";
+
+// React Native's FormData must reach the native layer untouched (axios would otherwise serialize it).
+const MULTIPART = {
+  headers: { "Content-Type": "multipart/form-data" },
+  transformRequest: (body: unknown) => body,
+  timeout: 90000,
+};
 
 export const mobileApi = {
   register: (data: {
@@ -41,8 +51,41 @@ export const mobileApi = {
     email_updates_enabled?: boolean;
   }) => apiClient.patch<User>("/api/v1/users/preferences", data).then((r) => r.data),
 
-  ask: (data: { question: string; conversation_id?: string; language?: Language }) =>
-    apiClient.post<ChatAskResponse>("/api/v1/chat/ask", data).then((r) => r.data),
+  ask: (data: {
+    question: string;
+    conversation_id?: string;
+    language?: Language;
+    input_type?: InputType;
+    attachments?: MessageAttachment[];
+  }) => apiClient.post<ChatAskResponse>("/api/v1/chat/ask", data).then((r) => r.data),
+
+  transcribe: (file: LocalMediaFile, language?: Language) => {
+    const form = new FormData();
+    form.append("file", file as unknown as Blob);
+    if (language) form.append("language", language);
+    return apiClient
+      .post<{ text: string }>("/api/v1/chat/transcribe", form, MULTIPART)
+      .then((r) => r.data);
+  },
+
+  extractImage: (file: LocalMediaFile) => {
+    const form = new FormData();
+    form.append("file", file as unknown as Blob);
+    return apiClient
+      .post<{ text: string }>("/api/v1/chat/extract-image", form, MULTIPART)
+      .then((r) => r.data);
+  },
+
+  renameConversation: (id: string, title: string) =>
+    apiClient.patch<ConversationSummary>(`/api/v1/chat/conversations/${id}`, { title }).then((r) => r.data),
+
+  forgotPassword: (email: string) =>
+    apiClient
+      .post<{ message: string; reset_token_preview?: string | null }>("/api/v1/auth/forgot-password", { email })
+      .then((r) => r.data),
+
+  resetPassword: (data: { token: string; new_password: string }) =>
+    apiClient.post<{ message: string }>("/api/v1/auth/reset-password", data).then((r) => r.data),
 
   listConversations: () =>
     apiClient.get<ConversationSummary[]>("/api/v1/chat/conversations").then((r) => r.data),

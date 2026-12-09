@@ -93,6 +93,14 @@ export default function LoginScreen() {
             )}
           </TouchableOpacity>
 
+          <Link href="/(auth)/forgot-password" asChild>
+            <TouchableOpacity style={styles.linkBtn}>
+              <Text style={{ color: colors.textMuted, fontSize: 13, fontWeight: "600" }}>
+                {language === "ar" ? "نسيت كلمة المرور؟" : "Forgot password?"}
+              </Text>
+            </TouchableOpacity>
+          </Link>
+
           <Link href="/(auth)/register" asChild>
             <TouchableOpacity style={styles.linkBtn}>
               <Text style={{ color: palette.secondary, fontSize: 13, fontWeight: "600" }}>

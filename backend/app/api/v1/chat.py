@@ -4,7 +4,7 @@ import time
 from datetime import date, datetime, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
@@ -23,7 +23,16 @@ from app.schemas.chat import (
     ConversationUpdateRequest,
     FeedbackRequest,
     FeedbackResponse,
+    ImageExtractionResponse,
     MessageOut,
+    TranscriptionResponse,
+)
+from app.services.media_service import (
+    MediaNotConfiguredError,
+    MediaProcessingError,
+    is_allowed_audio,
+    is_allowed_image,
+    media_service,
 )
 from app.services.rag_service import LLMNotConfiguredError, rag_service
 
@@ -44,6 +53,33 @@ def _get_user_conversation(db: Session, conversation_id: str, user_id: str) -> C
     return conv
 
 
+IMAGE_ONLY_QUESTION_AR = "ما الحكم الضريبي لما ورد في الصورة المرفقة؟"
+IMAGE_ONLY_QUESTION_EN = "What do the Egyptian tax laws say about the content of the attached image?"
+MAX_IMAGE_CONTEXT_CHARS = 3000
+
+
+def _compose_rag_query(question: str, image_texts: List[str], lang: str) -> str:
+    """Append text read from attached images so retrieval and the LLM both see it."""
+    if not image_texts:
+        return question
+    header = "نص مستخرج من صورة مرفقة" if lang == "ar" else "Text read from the attached image"
+    joined = "\n\n".join(t.strip() for t in image_texts if t.strip())[:MAX_IMAGE_CONTEXT_CHARS]
+    return f"{question}\n\n[{header}]:\n{joined}"
+
+
+async def _read_upload(upload: UploadFile, max_mb: int) -> bytes:
+    limit = max_mb * 1024 * 1024
+    data = await upload.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"File is too large. Maximum size is {max_mb} MB.",
+        )
+    if not data:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty.")
+    return data
+
+
 def _build_title_from_question(question: str) -> str:
     clean = " ".join(question.strip().split())
     return clean[:77] + "..." if len(clean) > 80 else clean
@@ -57,12 +93,19 @@ def ask_assistant(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    lang_for_defaults = payload.language or current_user.language or "ar"
+    image_texts = [a.extracted_text for a in payload.attachments if a.kind == "image"]
+    question = payload.question.strip()
+    if not question:
+        question = IMAGE_ONLY_QUESTION_AR if lang_for_defaults == "ar" else IMAGE_ONLY_QUESTION_EN
+    rag_query = _compose_rag_query(question, image_texts, lang_for_defaults)
+
     if payload.conversation_id:
         conv = _get_user_conversation(db, payload.conversation_id, current_user.id)
     else:
         conv = Conversation(
             user_id=current_user.id,
-            title=_build_title_from_question(payload.question),
+            title=_build_title_from_question(question),
             language=payload.language or current_user.language or "ar",
         )
         db.add(conv)
@@ -81,9 +124,11 @@ def ask_assistant(
     user_msg = Message(
         conversation_id=conv.id,
         role="user",
-        content=payload.question.strip(),
+        content=question,
         citations=[],
         notes=[],
+        input_type=payload.input_type,
+        attachments=[a.model_dump() for a in payload.attachments],
     )
     db.add(user_msg)
     db.commit()
@@ -97,7 +142,7 @@ def ask_assistant(
     started = time.perf_counter()
     try:
         rag_result = rag_service.ask(
-            payload.question.strip(),
+            rag_query,
             today=ref_date,
             language=lang_hint,
             conversation_history=history,
@@ -156,7 +201,7 @@ def ask_assistant(
             status=rag_result.get("status", "unknown"),
             score=rag_result.get("score"),
             latency_ms=latency_ms,
-            language=lang_hint or ("ar" if any("\u0600" <= c <= "\u06FF" for c in payload.question) else "en"),
+            language=lang_hint or ("ar" if any("\u0600" <= c <= "\u06FF" for c in question) else "en"),
         )
     )
     db.commit()
@@ -258,6 +303,8 @@ def get_conversation(
             score=m.score,
             citations=m.citations or [],
             notes=m.notes or [],
+            input_type=m.input_type or "text",
+            attachments=m.attachments or [],
             feedback_rating=fb_map.get(m.id),
             created_at=m.created_at,
         )
@@ -346,3 +393,51 @@ def submit_feedback(
     db.commit()
     db.refresh(fb)
     return FeedbackResponse.model_validate(fb)
+
+
+@router.post("/transcribe", response_model=TranscriptionResponse)
+@limiter.limit(settings.RATE_LIMIT_MEDIA)
+async def transcribe_voice(
+    request: Request,
+    file: UploadFile = File(...),
+    language: Optional[str] = Form(default=None),
+    current_user: User = Depends(get_current_user),
+):
+    """Turn a recorded voice question into text. The client shows it for review before asking."""
+    if not is_allowed_audio(file.content_type):
+        raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="Unsupported audio format.")
+    data = await _read_upload(file, settings.MAX_AUDIO_UPLOAD_MB)
+    try:
+        text = media_service.transcribe(data, file.filename or "voice.webm", language)
+    except MediaNotConfiguredError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    except MediaProcessingError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+    if not text:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="No speech was detected in the recording.")
+    return TranscriptionResponse(text=text)
+
+
+@router.post("/extract-image", response_model=ImageExtractionResponse)
+@limiter.limit(settings.RATE_LIMIT_MEDIA)
+async def extract_image_text(
+    request: Request,
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+):
+    """Read the text in an image (e.g. a tax notice or invoice) so it can be asked about."""
+    if not is_allowed_image(file.content_type):
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Unsupported image format. Use JPEG, PNG, WebP or GIF.",
+        )
+    data = await _read_upload(file, settings.MAX_IMAGE_UPLOAD_MB)
+    try:
+        text = media_service.extract_image_text(data, file.content_type or "image/jpeg")
+    except MediaNotConfiguredError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    except MediaProcessingError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+    if not text:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="No readable content was found in the image.")
+    return ImageExtractionResponse(text=text)

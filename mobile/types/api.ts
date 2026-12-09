@@ -60,8 +60,25 @@ export interface MessageItem {
   score?: number | null;
   citations: CitationItem[];
   notes: string[];
+  input_type?: InputType;
+  attachments?: MessageAttachment[];
   feedback_rating?: "helpful" | "not_helpful" | null;
   created_at: string;
+}
+
+export type InputType = "text" | "voice" | "image";
+
+export interface MessageAttachment {
+  kind: "image" | "voice";
+  extracted_text: string;
+  filename?: string | null;
+}
+
+/** A local file picked or recorded on the device, ready to upload. */
+export interface LocalMediaFile {
+  uri: string;
+  name: string;
+  type: string;
 }
 
 export interface ConversationSummary {
