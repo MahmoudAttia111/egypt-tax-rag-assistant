@@ -4,8 +4,9 @@ import subprocess
 import unicodedata
 from pathlib import Path
 
-RAW_DIR = Path("data/raw")
-OUT_FILE = Path("data/articles.json")
+BASE_DIR = Path(__file__).resolve().parent
+RAW_DIR = BASE_DIR / "data" / "raw"
+OUT_FILE = BASE_DIR / "data" / "articles.json"
 
 LAWS = [
     {

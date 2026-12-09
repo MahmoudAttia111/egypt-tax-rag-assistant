@@ -1,3 +1,4 @@
+import re
 from datetime import date
 
 import retrieve
@@ -8,7 +9,20 @@ SYSTEM_PROMPT = """أنت مساعد قانوني بيجاوب بس على أس�
 لو مادة اتلاقت بس حالتها منتهية (مش سارية دلوقتي), وضح ده صراحة في ردك.
 رد بالعربي, مختصر ومباشر."""
 
+SYSTEM_PROMPT_EN = """You are a legal assistant that answers questions about Egyptian tax law strictly based on the provided legal articles.
+Answer ONLY from the attached articles; never invent or assume information not present in them.
+If no article covers the question, clearly state that there is insufficient information and do not guess.
+If a relevant article is expired or not yet effective, state that explicitly.
+Reply in English, clearly citing the Egyptian law numbers and article numbers, concisely and directly."""
+
 SCORE_THRESHOLD = 0.35
+ARABIC_CHAR_RE = re.compile(r"[\u0600-\u06FF]")
+
+
+def _detect_language(query: str, language: str | None = None) -> str:
+    if language in ("ar", "en"):
+        return language
+    return "ar" if ARABIC_CHAR_RE.search(query or "") else "en"
 
 
 def build_context(hits):
@@ -19,18 +33,62 @@ def build_context(hits):
     return "\n\n".join(parts)
 
 
-def ask(query, docs, emb, llm_fn, today=None):
+def _format_citation(hit) -> dict:
+    d = hit["doc"]
+    text = d.get("text", "")
+    excerpt = text[:280].strip() + ("..." if len(text) > 280 else "")
+    return {
+        "ref": f'{d["number"]} {d["article"]}',
+        "article_id": d.get("id"),
+        "law_id": d.get("law_id"),
+        "title": d.get("title"),
+        "number": d.get("number"),
+        "article": d.get("article"),
+        "status": hit.get("status") or retrieve.status(d),
+        "score": round(float(hit["score"]), 4) if hit.get("score") is not None else None,
+        "effective_from": d.get("effective_from"),
+        "effective_to": d.get("effective_to"),
+        "deadline_note": d.get("deadline_note"),
+        "text_excerpt": excerpt,
+        "source_url": d.get("source_url"),
+    }
+
+
+def _format_history(conversation_history, lang: str) -> str:
+    if not conversation_history:
+        return ""
+    lines = []
+    for item in conversation_history[-6:]:
+        role = item.get("role", "user")
+        content = (item.get("content") or "").strip()
+        if not content:
+            continue
+        label = ("المستخدم" if role == "user" else "المساعد") if lang == "ar" else ("User" if role == "user" else "Assistant")
+        lines.append(f"{label}: {content[:500]}")
+    if not lines:
+        return ""
+    header = "سياق المحادثة السابقة:" if lang == "ar" else "Previous conversation context:"
+    return f"{header}\n" + "\n".join(lines) + "\n\n"
+
+
+def ask(query, docs, emb, llm_fn, today=None, language=None, conversation_history=None):
     today = today or date.today()
+    lang = _detect_language(query, language)
     result = retrieve.retrieve(query, docs, emb, today=today)
 
     active = result["active"]
     expired_better = result["expired_better"]
+    upcoming_better = result.get("upcoming_better")
 
-    if not active and not expired_better:
+    if not active and not expired_better and not upcoming_better:
         return {
             "status": "no_match",
             "score": None,
-            "answer": "مش لاقي أي مادة في القوانين المتاحة تغطي السؤال ده.",
+            "answer": (
+                "مش لاقي أي مادة في القوانين المتاحة تغطي السؤال ده."
+                if lang == "ar"
+                else "No matching article was found in the available Egyptian tax laws to answer this question."
+            ),
             "citations": [],
             "notes": [],
         }
@@ -40,13 +98,35 @@ def ask(query, docs, emb, llm_fn, today=None):
         return {
             "status": "expired_only",
             "score": expired_better["score"],
-            "answer": f'أقرب مادة لسؤالك هي {d["number"]} {d["article"]}, بس التيسير ده انتهى بتاريخ {d["effective_to"]}.',
-            "citations": [{
-                "ref": f'{d["number"]} {d["article"]}',
-                "effective_from": d["effective_from"],
-                "effective_to": d["effective_to"],
-            }],
-            "notes": ["المادة دي خارج فترة السريان, تحقق هل فيه قرار مد أو لا"],
+            "answer": (
+                f'أقرب مادة لسؤالك هي {d["number"]} {d["article"]}, بس التيسير ده انتهى بتاريخ {d["effective_to"]}.'
+                if lang == "ar"
+                else f'The closest article to your question is Law {d["number"]} {d["article"]}, but this provision expired on {d["effective_to"]}.'
+            ),
+            "citations": [_format_citation(expired_better)],
+            "notes": [
+                "المادة دي خارج فترة السريان, تحقق هل فيه قرار مد أو لا"
+                if lang == "ar"
+                else "This article is currently outside its effective period; verify whether an official extension was issued."
+            ],
+        }
+
+    if not active and upcoming_better:
+        d = upcoming_better["doc"]
+        return {
+            "status": "upcoming_only",
+            "score": upcoming_better["score"],
+            "answer": (
+                f'أقرب مادة لسؤالك هي {d["number"]} {d["article"]}, ولكن يبدأ العمل بها اعتباراً من {d["effective_from"]}.'
+                if lang == "ar"
+                else f'The closest article to your question is Law {d["number"]} {d["article"]}, which takes effect starting {d["effective_from"]}.'
+            ),
+            "citations": [_format_citation(upcoming_better)],
+            "notes": [
+                f'هذه المادة غير سارية بعد وتدخل حيز النفاذ في {d["effective_from"]}'
+                if lang == "ar"
+                else f'This provision is upcoming and becomes effective on {d["effective_from"]}.'
+            ],
         }
 
     top_score = active[0]["score"]
@@ -54,28 +134,43 @@ def ask(query, docs, emb, llm_fn, today=None):
         return {
             "status": "low_confidence",
             "score": top_score,
-            "answer": "مش متأكد إن عندي مادة كفاية تجاوب على السؤال ده بدقة.",
+            "answer": (
+                "مش متأكد إن عندي مادة كفاية تجاوب على السؤال ده بدقة."
+                if lang == "ar"
+                else "There is insufficient evidence in the indexed tax laws to answer this question accurately."
+            ),
             "citations": [],
             "notes": [],
         }
 
     context = build_context(active)
-    user_prompt = f"المواد:\n{context}\n\nالسؤال: {query}"
-    llm_answer = llm_fn(SYSTEM_PROMPT, user_prompt)
+    history_block = _format_history(conversation_history, lang)
+    if lang == "ar":
+        user_prompt = f"{history_block}المواد:\n{context}\n\nالسؤال: {query}"
+        sys_prompt = SYSTEM_PROMPT
+    else:
+        user_prompt = f"{history_block}Articles:\n{context}\n\nQuestion: {query}"
+        sys_prompt = SYSTEM_PROMPT_EN
+
+    llm_answer = llm_fn(sys_prompt, user_prompt)
 
     notes = []
     if expired_better:
         d = expired_better["doc"]
-        notes.append(f'فيه كمان مادة {d["number"]} {d["article"]} قريبة من السؤال بس انتهت في {d["effective_to"]}')
+        notes.append(
+            f'فيه كمان مادة {d["number"]} {d["article"]} قريبة من السؤال بس انتهت في {d["effective_to"]}'
+            if lang == "ar"
+            else f'Note: Law {d["number"]} {d["article"]} is also closely related but expired on {d["effective_to"]}.'
+        )
+    if upcoming_better:
+        d = upcoming_better["doc"]
+        notes.append(
+            f'فيه كمان مادة {d["number"]} {d["article"]} قريبة من السؤال وتبدأ في {d["effective_from"]}'
+            if lang == "ar"
+            else f'Note: Law {d["number"]} {d["article"]} is also closely related and takes effect on {d["effective_from"]}.'
+        )
 
-    citations = [
-        {
-            "ref": f'{h["doc"]["number"]} {h["doc"]["article"]}',
-            "effective_from": h["doc"]["effective_from"],
-            "effective_to": h["doc"]["effective_to"],
-        }
-        for h in active
-    ]
+    citations = [_format_citation(h) for h in active]
 
     return {
         "status": "active",

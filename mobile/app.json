@@ -1,0 +1,39 @@
+{
+  "expo": {
+    "name": "Taxora AI",
+    "slug": "taxora-ai",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "taxora",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "splash": {
+      "backgroundColor": "#142B4A",
+      "resizeMode": "contain"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "eg.taxora.app",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "eg.taxora.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#142B4A"
+      },
+      "permissions": [
+        "NOTIFICATIONS"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-notifications"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

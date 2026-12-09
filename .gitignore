@@ -221,3 +221,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Node / Web / Mobile / Local SQLite DB
+node_modules/
+web/dist/
+mobile/.expo/
+mobile/dist/
+data/*.db
+backend/*.db
+

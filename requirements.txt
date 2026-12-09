@@ -1,5 +1,16 @@
 sentence-transformers
 numpy
 openai
-python-dotenvfastapi
+python-dotenv
+fastapi
 uvicorn
+pydantic-settings
+SQLAlchemy
+alembic
+PyJWT
+bcrypt
+slowapi
+email-validator
+python-multipart
+pdfplumber
+psycopg2-binary
