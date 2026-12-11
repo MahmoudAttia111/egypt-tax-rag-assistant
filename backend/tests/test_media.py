@@ -63,8 +63,10 @@ def test_rejects_unsupported_types_and_oversized_files(client, fake_media, monke
     assert "vision" not in fake_media
 
 
-def test_image_without_hf_token_returns_503(client, monkeypatch):
+def test_image_without_api_key_returns_503(client, monkeypatch):
     headers = _headers(client, "nokey@taxora.eg")
+    monkeypatch.setattr(settings, "LLM_API_KEY", "")
+    monkeypatch.setattr(settings, "VISION_API_KEY", "")
     monkeypatch.setattr(settings, "HF_TOKEN", "")
     media_service._vision_client = None
     r = client.post("/api/v1/chat/extract-image", headers=headers, files={"file": ("a.png", b"\x89PNG", "image/png")})

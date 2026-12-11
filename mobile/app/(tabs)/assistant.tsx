@@ -23,7 +23,7 @@ import { mobileApi } from "@/services/api";
 import { extractMobileApiError } from "@/services/apiClient";
 import { palette } from "@/constants/theme";
 import { StatusPill } from "@/components/StatusPill";
-import { pickImage, useVoiceRecording, type MediaError } from "@/hooks/useMediaInput";
+import { pickDocument, pickImage, useVoiceRecording, type MediaError } from "@/hooks/useMediaInput";
 import type { InputType, LocalMediaFile, MessageAttachment, MessageItem } from "@/types/api";
 
 const isArabic = (s: string) => /[؀-ۿ]/.test(s);
@@ -35,13 +35,14 @@ interface AskPayload {
 }
 
 interface ImageState {
+  kind: "image" | "document";
   file: LocalMediaFile;
   extractedText: string | null;
 }
 
 function mediaErrorText(error: MediaError | null, ar: boolean): string | null {
   if (error === "permission") return ar ? "يلزم منح الإذن من إعدادات الجهاز." : "Permission is required. Enable it in device settings.";
-  if (error === "too_large") return ar ? "حجم الصورة أكبر من 4 ميجابايت." : "Image is larger than 4 MB.";
+  if (error === "too_large") return ar ? "الملف أكبر من الحد المسموح (4 ميجابايت للصور و10 للمستندات)." : "File is too large (4 MB for images, 10 MB for documents).";
   if (error === "failed") return ar ? "تعذر تشغيل التسجيل. حاول مرة أخرى." : "Recording failed. Please try again.";
   return null;
 }
@@ -91,7 +92,8 @@ export default function MobileAssistantScreen() {
   });
 
   const extractMutation = useMutation({
-    mutationFn: (file: LocalMediaFile) => mobileApi.extractImage(file),
+    mutationFn: (file: LocalMediaFile) =>
+      file.type.startsWith("image/") ? mobileApi.extractImage(file) : mobileApi.extractDocument(file),
     onSuccess: (res, file) => {
       setImage((prev) => (prev && prev.file.uri === file.uri ? { ...prev, extractedText: res.text } : prev));
     },
@@ -140,7 +142,17 @@ export default function MobileAssistantScreen() {
     const { file, error } = await pickImage(source);
     if (error) setMediaError(error);
     if (!file) return;
-    setImage({ file, extractedText: null });
+    setImage({ kind: "image", file, extractedText: null });
+    extractMutation.reset();
+    extractMutation.mutate(file);
+  };
+
+  const attachDocument = async () => {
+    setMediaError(null);
+    const { file, error } = await pickDocument();
+    if (error) setMediaError(error);
+    if (!file) return;
+    setImage({ kind: "document", file, extractedText: null });
     extractMutation.reset();
     extractMutation.mutate(file);
   };
@@ -183,11 +195,11 @@ export default function MobileAssistantScreen() {
     const question = input.trim();
     const attachments: MessageAttachment[] = [];
     if (image?.extractedText) {
-      attachments.push({ kind: "image", extracted_text: image.extractedText, filename: image.file.name });
+      attachments.push({ kind: image.kind, extracted_text: image.extractedText, filename: image.file.name });
     }
     const usedVoice = Boolean(voiceTranscript && question.includes(voiceTranscript.trim()));
     if (usedVoice && voiceTranscript) attachments.push({ kind: "voice", extracted_text: voiceTranscript });
-    sendPayload({ question, input_type: image ? "image" : usedVoice ? "voice" : "text", attachments });
+    sendPayload({ question, input_type: image ? image.kind : usedVoice ? "voice" : "text", attachments });
     setInput("");
     setVoiceTranscript(null);
     setImage(null);
@@ -268,16 +280,16 @@ export default function MobileAssistantScreen() {
           renderItem={({ item }) => {
             const rtl = isArabic(item.content);
             if (item.role === "user") {
-              const img = item.attachments?.find((a) => a.kind === "image");
+              const img = item.attachments?.find((a) => a.kind === "image" || a.kind === "document");
               return (
                 <View style={styles.userBubble}>
                   <Text style={[styles.userText, { textAlign: rtl ? "right" : "left" }]}>{item.content}</Text>
-                  {(item.input_type === "image" || item.input_type === "voice") && (
+                  {item.input_type && item.input_type !== "text" && (
                     <View style={styles.userMeta}>
-                      <Ionicons name={item.input_type === "image" ? "image-outline" : "mic-outline"} size={12} color="#CBD5E1" />
+                      <Ionicons name={item.input_type === "voice" ? "mic-outline" : item.input_type === "document" ? "document-outline" : "image-outline"} size={12} color="#CBD5E1" />
                       <Text style={styles.userMetaText} numberOfLines={2}>
-                        {item.input_type === "image"
-                          ? `${img?.filename || (ar ? "صورة مرفقة" : "Attached image")}${img ? ` — ${img.extracted_text}` : ""}`
+                        {item.input_type !== "voice"
+                          ? `${img?.filename || (ar ? "ملف مرفق" : "Attached file")}${img ? ` — ${img.extracted_text}` : ""}`
                           : ar
                             ? "سؤال صوتي"
                             : "Voice question"}
@@ -403,12 +415,16 @@ export default function MobileAssistantScreen() {
       {/* Image attachment preview */}
       {image && (
         <View style={[styles.attachRow, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
-          <Image source={{ uri: image.file.uri }} style={styles.thumb} />
+          {image.kind === "image" ? (
+            <Image source={{ uri: image.file.uri }} style={styles.thumb} />
+          ) : (
+            <Ionicons name="document-text-outline" size={36} color={palette.secondary} />
+          )}
           <View style={{ flex: 1 }}>
             {extractMutation.isPending ? (
               <View style={styles.inlineRow}>
                 <ActivityIndicator size="small" color={palette.secondary} />
-                <Text style={{ color: colors.textMuted, fontSize: 12 }}>{ar ? "جاري قراءة الصورة..." : "Reading image..."}</Text>
+                <Text style={{ color: colors.textMuted, fontSize: 12 }}>{ar ? "جاري قراءة الملف..." : "Reading file..."}</Text>
               </View>
             ) : (
               <Text
@@ -434,6 +450,14 @@ export default function MobileAssistantScreen() {
           accessibilityLabel={ar ? "إرفاق صورة" : "Attach image"}
         >
           <Ionicons name="image-outline" size={22} color={palette.secondary} />
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={attachDocument}
+          disabled={busy}
+          style={[styles.iconBtn, { opacity: busy ? 0.4 : 1 }]}
+          accessibilityLabel={ar ? "رفع مستند" : "Upload document"}
+        >
+          <Ionicons name="attach-outline" size={22} color={palette.secondary} />
         </TouchableOpacity>
         <TouchableOpacity
           onPress={toggleRecording}

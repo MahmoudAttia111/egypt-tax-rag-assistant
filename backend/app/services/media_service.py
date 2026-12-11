@@ -81,9 +81,14 @@ class MediaService:
         return self._client
 
     def _get_vision_client(self):
-        api_key = settings.VISION_API_KEY or settings.HF_TOKEN
+        # Each provider only ever receives its own key.
+        if "huggingface" in settings.VISION_BASE_URL:
+            default_key = settings.HF_TOKEN
+        else:
+            default_key = settings.LLM_API_KEY if settings.VISION_BASE_URL == settings.LLM_BASE_URL else ""
+        api_key = settings.VISION_API_KEY or default_key
         if not api_key:
-            raise MediaNotConfiguredError("HF_TOKEN is not configured. Image reading needs a Hugging Face token.")
+            raise MediaNotConfiguredError("No API key is configured for image reading.")
         if self._vision_client is None:
             from openai import OpenAI
 
