@@ -66,6 +66,17 @@ export const chatApi = {
       .then((r) => r.data);
   },
 
+  extractDocument: (file: File) => {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    return apiClient
+      .post<{ text: string }>("/api/v1/chat/extract-document", form, {
+        headers: { "Content-Type": "multipart/form-data" },
+        timeout: 180000,
+      })
+      .then((r) => r.data);
+  },
+
   extractImage: (file: File) => {
     const form = new FormData();
     form.append("file", file, file.name);

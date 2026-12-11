@@ -68,10 +68,10 @@ export interface MessageItem {
   created_at: string;
 }
 
-export type InputType = "text" | "voice" | "image";
+export type InputType = "text" | "voice" | "image" | "document";
 
 export interface MessageAttachment {
-  kind: "image" | "voice";
+  kind: "image" | "voice" | "document";
   extracted_text: string;
   filename?: string | null;
 }

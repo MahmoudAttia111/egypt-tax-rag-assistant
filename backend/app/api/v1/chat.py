@@ -4,6 +4,7 @@ import time
 from datetime import date, datetime, timezone
 from typing import List, Optional
 
+from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
@@ -27,6 +28,7 @@ from app.schemas.chat import (
     MessageOut,
     TranscriptionResponse,
 )
+from app.services.document_service import ALLOWED_EXTENSIONS, extract_document_text, select_relevant
 from app.services.media_service import (
     MediaNotConfiguredError,
     MediaProcessingError,
@@ -35,6 +37,7 @@ from app.services.media_service import (
     media_service,
 )
 from app.services.rag_service import LLMNotConfiguredError, rag_service
+import retrieve as rag_retrieve
 
 router = APIRouter(prefix="/chat", tags=["AI Tax Assistant"])
 
@@ -56,6 +59,8 @@ def _get_user_conversation(db: Session, conversation_id: str, user_id: str) -> C
 IMAGE_ONLY_QUESTION_AR = "ما الحكم الضريبي لما ورد في الصورة المرفقة؟"
 IMAGE_ONLY_QUESTION_EN = "What do the Egyptian tax laws say about the content of the attached image?"
 MAX_IMAGE_CONTEXT_CHARS = 3000
+DOCUMENT_ONLY_QUESTION_AR = "ما الحكم الضريبي لما ورد في المستند المرفق؟"
+DOCUMENT_ONLY_QUESTION_EN = "What do the Egyptian tax laws say about the content of the attached document?"
 
 
 def _compose_rag_query(question: str, image_texts: List[str], lang: str) -> str:
@@ -96,9 +101,19 @@ def ask_assistant(
     lang_for_defaults = payload.language or current_user.language or "ar"
     image_texts = [a.extracted_text for a in payload.attachments if a.kind == "image"]
     question = payload.question.strip()
+    documents = [a for a in payload.attachments if a.kind == "document"]
+    document_texts = [
+        select_relevant(a.extracted_text, question, MAX_IMAGE_CONTEXT_CHARS, rag_retrieve.get_model())
+        for a in documents
+    ]
+    if not question and documents:
+        question = DOCUMENT_ONLY_QUESTION_AR if lang_for_defaults == "ar" else DOCUMENT_ONLY_QUESTION_EN
     if not question:
         question = IMAGE_ONLY_QUESTION_AR if lang_for_defaults == "ar" else IMAGE_ONLY_QUESTION_EN
     rag_query = _compose_rag_query(question, image_texts, lang_for_defaults)
+    if document_texts:
+        header = "نص من مستند مرفق" if lang_for_defaults == "ar" else "Text from the attached document"
+        rag_query = f"{rag_query}\n\n[{header}]:\n" + "\n\n".join(document_texts)[:MAX_IMAGE_CONTEXT_CHARS]
 
     if payload.conversation_id:
         conv = _get_user_conversation(db, payload.conversation_id, current_user.id)
@@ -440,4 +455,30 @@ async def extract_image_text(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
     if not text:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="No readable content was found in the image.")
+    return ImageExtractionResponse(text=text)
+
+
+@router.post("/extract-document", response_model=ImageExtractionResponse)
+@limiter.limit(settings.RATE_LIMIT_MEDIA)
+async def extract_document(
+    request: Request,
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+):
+    """Read a PDF, Word or text file so the user can ask about it. The file is not stored."""
+    filename = file.filename or ""
+    if not filename.lower().endswith(ALLOWED_EXTENSIONS):
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Unsupported file. Use PDF, DOCX or TXT.",
+        )
+    data = await _read_upload(file, settings.MAX_DOCUMENT_UPLOAD_MB)
+    try:
+        text = await run_in_threadpool(extract_document_text, data, filename)
+    except MediaNotConfiguredError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    except MediaProcessingError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+    if not text:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="No readable text was found in the document.")
     return ImageExtractionResponse(text=text)

@@ -7,6 +7,7 @@ import {
   useAudioRecorder,
 } from "expo-audio";
 import * as ImagePicker from "expo-image-picker";
+import * as DocumentPicker from "expo-document-picker";
 import type { LocalMediaFile } from "@/types/api";
 
 const MAX_RECORDING_MS = 120_000;
@@ -193,5 +194,26 @@ export async function pickImage(
       name: asset.fileName || `tax-document.${ext}`,
       type,
     },
+  };
+}
+
+export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
+
+const DOCUMENT_TYPES = [
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "text/plain",
+];
+
+/** Opens the device file browser and returns the selected document. */
+export async function pickDocument(): Promise<{ file: LocalMediaFile | null; error?: MediaError }> {
+  const result = await DocumentPicker.getDocumentAsync({ type: DOCUMENT_TYPES, copyToCacheDirectory: true });
+  if (result.canceled || !result.assets?.length) return { file: null };
+
+  const asset = result.assets[0];
+  if (asset.size && asset.size > MAX_DOCUMENT_BYTES) return { file: null, error: "too_large" };
+
+  return {
+    file: { uri: asset.uri, name: asset.name, type: asset.mimeType || "application/octet-stream" },
   };
 }

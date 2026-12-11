@@ -68,6 +68,14 @@ export const mobileApi = {
       .then((r) => r.data);
   },
 
+  extractDocument: (file: LocalMediaFile) => {
+    const form = new FormData();
+    form.append("file", file as unknown as Blob);
+    return apiClient
+      .post<{ text: string }>("/api/v1/chat/extract-document", form, { ...MULTIPART, timeout: 180000 })
+      .then((r) => r.data);
+  },
+
   extractImage: (file: LocalMediaFile) => {
     const form = new FormData();
     form.append("file", file as unknown as Blob);
