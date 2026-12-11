@@ -56,9 +56,14 @@ class Settings(BaseSettings):
     LLM_BASE_URL: str = "https://api.groq.com/openai/v1"
     LLM_MODEL: str = "openai/gpt-oss-20b"
 
-    # Multimodal input (voice + image) — served by the same OpenAI-compatible provider (Groq)
+    # Voice uses the LLM provider (Groq). Image/scanned-page OCR uses Hugging Face.
     LLM_TRANSCRIBE_MODEL: str = "whisper-large-v3-turbo"
-    LLM_VISION_MODEL: str = "meta-llama/llama-4-scout-17b-16e-instruct"
+    HF_TOKEN: str = ""
+    VISION_API_KEY: str = ""  # set only for a non-Hugging Face vision provider
+    VISION_BASE_URL: str = "https://router.huggingface.co/v1"
+    LLM_VISION_MODEL: str = "Qwen/Qwen3.8-27B"
+    MAX_DOCUMENT_UPLOAD_MB: int = 10
+    MAX_OCR_PAGES: int = 5
     MAX_AUDIO_UPLOAD_MB: int = 20
     MAX_IMAGE_UPLOAD_MB: int = 4
     RATE_LIMIT_MEDIA: str = "15/minute"

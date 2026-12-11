@@ -35,19 +35,20 @@ function UserAttachments({ msg }: { msg: MessageItem }) {
   const { language } = useLanguage();
   const [open, setOpen] = useState(false);
   const attachments = msg.attachments || [];
-  if (msg.input_type !== "image" && msg.input_type !== "voice") return null;
-  const image = attachments.find((a) => a.kind === "image");
+  if (msg.input_type !== "image" && msg.input_type !== "voice" && msg.input_type !== "document") return null;
+  const image = attachments.find((a) => a.kind === "image" || a.kind === "document");
+  const isFile = msg.input_type !== "voice";
   return (
     <div className="mt-2 border-t border-white/20 pt-2 text-[11px] text-white/80">
       <span className="inline-flex items-center gap-1 font-semibold">
-        {msg.input_type === "image" ? <ImageIcon className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
-        {msg.input_type === "image"
-          ? image?.filename || (language === "ar" ? "صورة مرفقة" : "Attached image")
+        {isFile ? <ImageIcon className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
+        {isFile
+          ? image?.filename || (language === "ar" ? "ملف مرفق" : "Attached file")
           : t(language, "transcribedFromVoice")}
       </span>
       {image && (
         <button type="button" onClick={() => setOpen((v) => !v)} className="ms-2 underline">
-          {open ? (language === "ar" ? "إخفاء" : "Hide") : t(language, "extractedFromImage")}
+          {open ? (language === "ar" ? "إخفاء" : "Hide") : t(language, image.kind === "image" ? "extractedFromImage" : "extractedFromDocument")}
         </button>
       )}
       {open && image && (
