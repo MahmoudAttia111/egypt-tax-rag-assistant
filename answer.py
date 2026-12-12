@@ -186,9 +186,14 @@ def ask(query, docs, emb, llm_fn, today=None, language=None, conversation_histor
         )
 
     citations = [_format_citation(h) for h in active]
+    # EXPIRED_STATUS_MARKER: closest match is expired -> flag the response and cite the expired article first
+    final_status = "active"
+    if expired_better:
+        final_status = "expired_only"
+        citations.insert(0, _format_citation(expired_better))
 
     return {
-        "status": "active",
+        "status": final_status,
         "score": top_score,
         "answer": llm_answer,
         "citations": citations,
