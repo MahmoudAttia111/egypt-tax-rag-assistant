@@ -15,7 +15,7 @@ If no article covers the question, clearly state that there is insufficient info
 If a relevant article is expired or not yet effective, state that explicitly.
 Reply in English, clearly citing the Egyptian law numbers and article numbers, concisely and directly."""
 
-SCORE_THRESHOLD = 0.35
+SCORE_THRESHOLD = 0.45
 ARABIC_CHAR_RE = re.compile(r"[\u0600-\u06FF]")
 
 
