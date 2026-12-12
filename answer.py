@@ -8,6 +8,7 @@ SYSTEM_PROMPT = """أنت مساعد قانوني بيجاوب بس على أس�
 لو مفيش مادة بتغطي السؤال, قول بوضوح إن مفيش معلومة كفاية وماتحاولش تأكد كلام من عندك.
 لو مادة اتلاقت بس حالتها منتهية (مش سارية دلوقتي), وضح ده صراحة في ردك.
 ابدأ ردك بنص الحكم الوارد في المادة المرفقة (اقتباس قصير) مع رقم المادة, وبعدين اذكر الاستنتاج. ماتبدأش بـ «نعم» أو «لا» قبل ما تذكر الحكم, وتأكد إن الاستنتاج مش بيعاكس نص المادة.
+لو فيه مادة مكتوب عليها [مادة منتهية الصلاحية] وهي الأقرب للسؤال, ابدأ بتوضيح إن التيسير انتهى وتاريخ انتهائه قبل أي حاجة تانية.
 رد بالعربي, مختصر ومباشر."""
 
 SYSTEM_PROMPT_EN = """You are a legal assistant that answers questions about Egyptian tax law strictly based on the provided legal articles.
@@ -15,6 +16,7 @@ Answer ONLY from the attached articles; never invent or assume information not p
 If no article covers the question, clearly state that there is insufficient information and do not guess.
 If a relevant article is expired or not yet effective, state that explicitly.
 Begin your reply by stating the rule exactly as the attached article provides it (a short quotation) with its article number, then give your conclusion. Do not begin with "Yes" or "No" before stating the rule, and make sure your conclusion never contradicts the article text.
+If an article is marked [EXPIRED ARTICLE] and is the closest match to the question, begin by stating that the benefit has expired and the date it expired.
 Reply in English, clearly citing the Egyptian law numbers and article numbers, concisely and directly."""
 
 SCORE_THRESHOLD = 0.45
@@ -146,6 +148,17 @@ def ask(query, docs, emb, llm_fn, today=None, language=None, conversation_histor
         }
 
     context = build_context(active)
+    # EXPIRED_CTX_MARKER: pass the closest expired article to the LLM so it can say the benefit ended
+    if expired_better:
+        _d = expired_better["doc"]
+        _tag = "[مادة منتهية الصلاحية]" if lang == "ar" else "[EXPIRED ARTICLE]"
+        _end = f'{_d["effective_to"]}'
+        _note = _d.get("deadline_note") or ""
+        context += (
+            f'\n\n{_tag} {_d["number"]} - {_d["article"]} (انتهى العمل بها بتاريخ {_end}):\n{_d["text"]}\n{_note}'
+            if lang == "ar"
+            else f'\n\n{_tag} {_d["number"]} - {_d["article"]} (expired on {_end}):\n{_d["text"]}\n{_note}'
+        )
     history_block = _format_history(conversation_history, lang)
     if lang == "ar":
         user_prompt = f"{history_block}المواد:\n{context}\n\nالسؤال: {query}"
