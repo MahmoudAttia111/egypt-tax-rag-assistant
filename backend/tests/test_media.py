@@ -63,10 +63,12 @@ def test_rejects_unsupported_types_and_oversized_files(client, fake_media, monke
     assert "vision" not in fake_media
 
 
-def test_media_without_llm_key_returns_503(client, monkeypatch):
+def test_image_without_api_key_returns_503(client, monkeypatch):
     headers = _headers(client, "nokey@taxora.eg")
     monkeypatch.setattr(settings, "LLM_API_KEY", "")
-    media_service._client = None
+    monkeypatch.setattr(settings, "VISION_API_KEY", "")
+    monkeypatch.setattr(settings, "HF_TOKEN", "")
+    media_service._vision_client = None
     r = client.post("/api/v1/chat/extract-image", headers=headers, files={"file": ("a.png", b"\x89PNG", "image/png")})
     assert r.status_code == 503
 
@@ -126,3 +128,50 @@ def test_ask_rejects_empty_question_without_image(client):
     headers = _headers(client, "empty@taxora.eg")
     r = client.post("/api/v1/chat/ask", headers=headers, json={"question": " "})
     assert r.status_code == 422
+
+
+def test_extract_text_document_and_ask_about_it(client, fake_media):
+    headers = _headers(client, "doc@taxora.eg")
+    long_text = ("سطر عام. " * 800) + "منازعة ضريبية وفحص تقدير"
+    r = client.post(
+        "/api/v1/chat/extract-document",
+        headers=headers,
+        files={"file": ("n.txt", long_text.encode("utf-8"), "text/plain")},
+    )
+    assert r.status_code == 200, r.text
+    r = client.post(
+        "/api/v1/chat/ask",
+        headers=headers,
+        json={
+            "question": "",
+            "language": "ar",
+            "input_type": "document",
+            "attachments": [{"kind": "document", "extracted_text": r.json()["text"], "filename": "n.txt"}],
+        },
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_scanned_pdf_falls_back_to_ocr(client, fake_media):
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (200, 200), "white").save(buf, format="PDF")
+    headers = _headers(client, "scan@taxora.eg")
+    r = client.post(
+        "/api/v1/chat/extract-document",
+        headers=headers,
+        files={"file": ("scan.pdf", buf.getvalue(), "application/pdf")},
+    )
+    assert r.status_code == 200, r.text
+    assert fake_media["vision"][1] == "image/png"
+
+
+def test_document_rejects_unsupported_and_damaged_files(client, fake_media):
+    headers = _headers(client, "baddoc@taxora.eg")
+    r = client.post("/api/v1/chat/extract-document", headers=headers, files={"file": ("a.exe", b"MZ", "application/octet-stream")})
+    assert r.status_code == 415
+    r = client.post("/api/v1/chat/extract-document", headers=headers, files={"file": ("a.pdf", b"not a pdf", "application/pdf")})
+    assert r.status_code == 502

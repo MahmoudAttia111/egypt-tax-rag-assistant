@@ -27,10 +27,10 @@ class AskLegacyRequest(BaseModel):
 
 
 class MessageAttachment(BaseModel):
-    """Text extracted from a voice note or image. The raw file is never stored."""
+    """Text extracted from a voice note, image or document. The raw file is never stored."""
 
-    kind: Literal["image", "voice"]
-    extracted_text: str = Field(min_length=1, max_length=6000)
+    kind: Literal["image", "voice", "document"]
+    extracted_text: str = Field(min_length=1, max_length=30000)
     filename: Optional[str] = Field(default=None, max_length=255)
 
 
@@ -39,14 +39,14 @@ class ChatAskRequest(BaseModel):
     conversation_id: Optional[str] = None
     language: Optional[Literal["ar", "en"]] = None
     as_of_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
-    input_type: Literal["text", "voice", "image"] = "text"
+    input_type: Literal["text", "voice", "image", "document"] = "text"
     attachments: List[MessageAttachment] = Field(default_factory=list, max_length=3)
 
     @model_validator(mode="after")
     def _require_question_or_image(self):
-        has_image = any(a.kind == "image" for a in self.attachments)
-        if len(self.question.strip()) < 2 and not has_image:
-            raise ValueError("Provide a question of at least 2 characters or attach an image.")
+        has_file = any(a.kind in ("image", "document") for a in self.attachments)
+        if len(self.question.strip()) < 2 and not has_file:
+            raise ValueError("Provide a question of at least 2 characters or attach an image or document.")
         return self
 
 

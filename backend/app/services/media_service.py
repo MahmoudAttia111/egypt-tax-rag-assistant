@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import io
 import logging
+import re
 from typing import Callable, Optional
 
 from app.core.config import settings
@@ -63,6 +64,7 @@ def is_allowed_image(content_type: Optional[str]) -> bool:
 class MediaService:
     def __init__(self) -> None:
         self._client = None
+        self._vision_client = None
         # Test hooks: replace provider calls with deterministic fakes.
         self.transcribe_override: Optional[Callable[[bytes, str, Optional[str]], str]] = None
         self.vision_override: Optional[Callable[[bytes, str], str]] = None
@@ -77,6 +79,21 @@ class MediaService:
 
             self._client = OpenAI(api_key=settings.LLM_API_KEY, base_url=settings.LLM_BASE_URL)
         return self._client
+
+    def _get_vision_client(self):
+        # Each provider only ever receives its own key.
+        if "huggingface" in settings.VISION_BASE_URL:
+            default_key = settings.HF_TOKEN
+        else:
+            default_key = settings.LLM_API_KEY if settings.VISION_BASE_URL == settings.LLM_BASE_URL else ""
+        api_key = settings.VISION_API_KEY or default_key
+        if not api_key:
+            raise MediaNotConfiguredError("No API key is configured for image reading.")
+        if self._vision_client is None:
+            from openai import OpenAI
+
+            self._vision_client = OpenAI(api_key=api_key, base_url=settings.VISION_BASE_URL)
+        return self._vision_client
 
     def transcribe(self, data: bytes, filename: str, language: Optional[str] = None) -> str:
         if self.transcribe_override is not None:
@@ -97,13 +114,18 @@ class MediaService:
     def extract_image_text(self, data: bytes, content_type: str) -> str:
         if self.vision_override is not None:
             return self.vision_override(data, content_type).strip()
-        client = self._get_client()
+        client = self._get_vision_client()
         try:
             b64 = base64.b64encode(data).decode("ascii")
             resp = client.chat.completions.create(
                 model=settings.LLM_VISION_MODEL,
                 temperature=0,
-                max_tokens=1500,
+                max_tokens=4000,
+                extra_body=(
+                    {"chat_template_kwargs": {"enable_thinking": False}}
+                    if "huggingface" in settings.VISION_BASE_URL
+                    else None
+                ),
                 messages=[
                     {
                         "role": "user",
@@ -117,7 +139,8 @@ class MediaService:
                     }
                 ],
             )
-            return (resp.choices[0].message.content or "").strip()
+            text = resp.choices[0].message.content or ""
+            return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
         except Exception as exc:
             logger.warning("Image text extraction failed: %s", type(exc).__name__)
             raise MediaProcessingError("Could not read the image. Please try again.") from exc

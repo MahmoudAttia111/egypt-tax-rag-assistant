@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { AlertCircle, ImagePlus, Loader2, Mic, Send, Square, X } from "lucide-react";
+import { AlertCircle, FileText, ImagePlus, Loader2, Paperclip, Mic, Send, Square, X } from "lucide-react";
 import { chatApi } from "@/services/api";
 import { extractApiError } from "@/services/apiClient";
 import { t } from "@/lib/i18n";
@@ -16,6 +16,7 @@ export interface ComposerPayload {
 }
 
 interface ImageAttachmentState {
+  kind: "image" | "document";
   file: File;
   previewUrl: string;
   extractedText: string | null;
@@ -23,6 +24,8 @@ interface ImageAttachmentState {
 
 const ACCEPTED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 const MAX_IMAGE_MB = 4;
+const DOCUMENT_EXTENSIONS = [".pdf", ".docx", ".txt"];
+const MAX_DOCUMENT_MB = 10;
 
 function formatSeconds(total: number) {
   const m = Math.floor(total / 60);
@@ -44,6 +47,7 @@ export function ChatComposer({
   const [voiceTranscript, setVoiceTranscript] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const documentInputRef = useRef<HTMLInputElement>(null);
   const voiceSupported = isVoiceRecordingSupported();
 
   // Revoke the preview URL only when the image is replaced/removed or the composer unmounts.
@@ -54,7 +58,8 @@ export function ChatComposer({
   }, [previewUrl]);
 
   const extractMutation = useMutation({
-    mutationFn: (file: File) => chatApi.extractImage(file),
+    mutationFn: (file: File) =>
+      file.type.startsWith("image/") ? chatApi.extractImage(file) : chatApi.extractDocument(file),
     onSuccess: (res, file) => {
       setImage((prev) => (prev && prev.file === file ? { ...prev, extractedText: res.text } : prev));
     },
@@ -82,7 +87,23 @@ export function ChatComposer({
       setLocalError(language === "ar" ? `حجم الصورة أكبر من ${MAX_IMAGE_MB} ميجابايت.` : `Image is larger than ${MAX_IMAGE_MB} MB.`);
       return;
     }
-    setImage({ file, previewUrl: URL.createObjectURL(file), extractedText: null });
+    setImage({ kind: "image", file, previewUrl: URL.createObjectURL(file), extractedText: null });
+    extractMutation.reset();
+    extractMutation.mutate(file);
+  };
+
+  const attachDocument = (file: File | undefined | null) => {
+    setLocalError(null);
+    if (!file) return;
+    if (!DOCUMENT_EXTENSIONS.some((ext) => file.name.toLowerCase().endsWith(ext))) {
+      setLocalError(language === "ar" ? "صيغة الملف غير مدعومة. استخدم PDF أو DOCX أو TXT." : "Unsupported file. Use PDF, DOCX or TXT.");
+      return;
+    }
+    if (file.size > MAX_DOCUMENT_MB * 1024 * 1024) {
+      setLocalError(language === "ar" ? `حجم الملف أكبر من ${MAX_DOCUMENT_MB} ميجابايت.` : `File is larger than ${MAX_DOCUMENT_MB} MB.`);
+      return;
+    }
+    setImage({ kind: "document", file, previewUrl: "", extractedText: null });
     extractMutation.reset();
     extractMutation.mutate(file);
   };
@@ -101,7 +122,7 @@ export function ChatComposer({
     const question = input.trim();
     const attachments: MessageAttachment[] = [];
     if (image?.extractedText) {
-      attachments.push({ kind: "image", extracted_text: image.extractedText, filename: image.file.name });
+      attachments.push({ kind: image.kind, extracted_text: image.extractedText, filename: image.file.name });
     }
     const usedVoice = Boolean(voiceTranscript && question.includes(voiceTranscript.trim()));
     if (usedVoice && voiceTranscript) {
@@ -109,7 +130,7 @@ export function ChatComposer({
     }
     onSend({
       question,
-      input_type: image ? "image" : usedVoice ? "voice" : "text",
+      input_type: image ? image.kind : usedVoice ? "voice" : "text",
       attachments,
     });
     setInput("");
@@ -144,7 +165,11 @@ export function ChatComposer({
     >
       {image && (
         <div className="mb-2 flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-700 dark:bg-slate-900/60">
-          <img src={image.previewUrl} alt={image.file.name} className="h-16 w-16 shrink-0 rounded-lg object-cover" />
+          {image.kind === "image" ? (
+            <img src={image.previewUrl} alt={image.file.name} className="h-16 w-16 shrink-0 rounded-lg object-cover" />
+          ) : (
+            <FileText className="h-16 w-16 shrink-0 p-3 text-slate-500" />
+          )}
           <div className="min-w-0 flex-1 text-xs">
             <div className="flex items-center justify-between gap-2">
               <span className="truncate font-semibold text-slate-700 dark:text-slate-200">{image.file.name}</span>
@@ -159,14 +184,14 @@ export function ChatComposer({
             </div>
             {extractMutation.isPending ? (
               <span className="mt-1 inline-flex items-center gap-1.5 text-slate-500">
-                <Loader2 className="h-3 w-3 animate-spin" /> {t(language, "readingImage")}
+                <Loader2 className="h-3 w-3 animate-spin" /> {t(language, image.kind === "image" ? "readingImage" : "readingDocument")}
               </span>
             ) : image.extractedText ? (
               <p
                 dir={isArabicText(image.extractedText) ? "rtl" : "ltr"}
                 className="mt-1 line-clamp-3 whitespace-pre-wrap text-slate-600 dark:text-slate-300"
               >
-                <strong>{t(language, "extractedFromImage")}:</strong> {image.extractedText}
+                <strong>{t(language, image.kind === "image" ? "extractedFromImage" : "extractedFromDocument")}:</strong> {image.extractedText}
               </p>
             ) : null}
           </div>
@@ -218,6 +243,29 @@ export function ChatComposer({
             title={t(language, "attachImage")}
           >
             <ImagePlus className="h-5 w-5" />
+          </Button>
+          <input
+            ref={documentInputRef}
+            type="file"
+            accept={DOCUMENT_EXTENSIONS.join(",")}
+            className="hidden"
+            data-testid="document-input"
+            onChange={(e) => {
+              attachDocument(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="lg"
+            className="px-3"
+            disabled={busy}
+            onClick={() => documentInputRef.current?.click()}
+            aria-label={t(language, "attachDocument")}
+            title={t(language, "attachDocument")}
+          >
+            <Paperclip className="h-5 w-5" />
           </Button>
           {voiceSupported && (
             <Button
