@@ -1,3 +1,4 @@
+from retrieve import load_articles
 from tests.conftest import create_admin_and_login, register_and_login
 
 
@@ -14,7 +15,7 @@ def test_admin_rbac_and_operations(client):
 
     stats = client.get("/api/v1/admin/stats", headers=admin_headers)
     assert stats.status_code == 200
-    assert stats.json()["total_articles_indexed"] == 27
+    assert stats.json()["total_articles_indexed"] == len(load_articles())
     assert stats.json()["total_users"] >= 2
 
     users = client.get("/api/v1/admin/users", headers=admin_headers)

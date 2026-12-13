@@ -5,8 +5,8 @@ def test_list_laws_and_filter_articles(client):
     laws_resp = client.get("/api/v1/laws")
     assert laws_resp.status_code == 200
     laws = laws_resp.json()
-    assert len(laws) == 2
-    assert {l["number"] for l in laws} == {"5/2025", "6/2025"}
+    assert len(laws) == 3
+    assert {l["number"] for l in laws} == {"5/2025", "6/2025", "149/2026"}
 
     # Filter by law_number & article_number
     art_filter = client.get("/api/v1/laws/articles", params={"law_number": "6/2025", "article_number": "10"})

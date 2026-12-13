@@ -17,6 +17,10 @@ for p in (str(BACKEND_DIR), str(REPO_ROOT)):
         sys.path.insert(0, p)
 
 os.environ.setdefault("ENVIRONMENT", "test")
+import tempfile  # noqa: E402
+os.environ.setdefault("RERANKER_ENABLED", "0")
+os.environ.setdefault("GUARD_ENABLED", "0")
+os.environ.setdefault("CHROMA_PATH", tempfile.mkdtemp(prefix="chroma_test_"))
 
 import retrieve as rag_retrieve  # noqa: E402
 from app.core.database import Base, get_db  # noqa: E402

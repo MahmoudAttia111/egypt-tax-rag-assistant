@@ -231,3 +231,6 @@ data/*.db
 backend/*.db
 
 dev-test-account.txt
+
+# ChromaDB index (rebuilt automatically)
+data/chroma/

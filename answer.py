@@ -1,6 +1,8 @@
 import re
 from datetime import date
 
+import guard
+import rag_config
 import retrieve
 
 SYSTEM_PROMPT = """أنت مساعد قانوني بيجاوب بس على أسئلة عن القانون الضريبي المصري بناء على مواد قانونية متوفرة ليك.
@@ -130,7 +132,7 @@ def ask(query, docs, emb, llm_fn, today=None, language=None, conversation_histor
         }
 
     top_score = active[0]["score"]
-    if top_score < SCORE_THRESHOLD:
+    if top_score < result.get("threshold", SCORE_THRESHOLD):
         return {
             "status": "low_confidence",
             "score": top_score,
@@ -143,16 +145,44 @@ def ask(query, docs, emb, llm_fn, today=None, language=None, conversation_histor
             "notes": [],
         }
 
-    context = build_context(active)
     history_block = _format_history(conversation_history, lang)
-    if lang == "ar":
-        user_prompt = f"{history_block}المواد:\n{context}\n\nالسؤال: {query}"
-        sys_prompt = SYSTEM_PROMPT
-    else:
-        user_prompt = f"{history_block}Articles:\n{context}\n\nQuestion: {query}"
-        sys_prompt = SYSTEM_PROMPT_EN
+    base_prompt = SYSTEM_PROMPT if lang == "ar" else SYSTEM_PROMPT_EN
+    guard_info = None
+    confidence = None
 
-    llm_answer = llm_fn(sys_prompt, user_prompt)
+    if rag_config.guard_enabled():
+        g = guard.grounded_answer(llm_fn, active, query, lang, history_block, base_prompt, top_score)
+        guard_info = {k: g.get(k) for k in ("passed", "reason", "attempts", "structured", "supported_fraction",
+                                              "unsupported_claims", "unsupported_numbers")}
+        confidence = g.get("confidence")
+        if not g["passed"]:
+            return {
+                "status": "low_confidence",
+                "score": top_score,
+                "answer": (
+                    "مش متأكد إن عندي مادة كفاية تجاوب على السؤال ده بدقة."
+                    if lang == "ar"
+                    else "There is insufficient evidence in the indexed tax laws to answer this question accurately."
+                ),
+                "citations": [],
+                "notes": [
+                    "تم حجب الإجابة لأن بعض ما ورد فيها لا يسنده نص المواد المسترجعة."
+                    if lang == "ar"
+                    else "The generated answer was withheld because part of it was not supported by the retrieved articles."
+                ],
+                "confidence": confidence,
+                "guard": guard_info,
+            }
+        llm_answer = g["answer"]
+        cited = set(g["citations"])
+        active = [h for h in active if h["doc"]["id"] in cited] or active
+    else:
+        context = build_context(active)
+        if lang == "ar":
+            user_prompt = f"{history_block}المواد:\n{context}\n\nالسؤال: {query}"
+        else:
+            user_prompt = f"{history_block}Articles:\n{context}\n\nQuestion: {query}"
+        llm_answer = llm_fn(base_prompt, user_prompt)
 
     notes = []
     if expired_better:
@@ -178,4 +208,6 @@ def ask(query, docs, emb, llm_fn, today=None, language=None, conversation_histor
         "answer": llm_answer,
         "citations": citations,
         "notes": notes,
+        "confidence": confidence,
+        "guard": guard_info,
     }
