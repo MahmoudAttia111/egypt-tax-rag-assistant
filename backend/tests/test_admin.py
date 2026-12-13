@@ -1,4 +1,12 @@
+import json
+from pathlib import Path
+
 from retrieve import load_articles
+
+_ARTICLES = json.loads((Path(__file__).resolve().parents[2] / "data" / "articles.json").read_text(encoding="utf-8"))
+EXPECTED_ARTICLES = len(_ARTICLES)
+EXPECTED_LAW_NUMBERS = {a["number"] for a in _ARTICLES}
+
 from tests.conftest import create_admin_and_login, register_and_login
 
 

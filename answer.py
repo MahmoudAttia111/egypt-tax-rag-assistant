@@ -9,16 +9,37 @@ SYSTEM_PROMPT = """أنت مساعد قانوني بيجاوب بس على أس�
 جاوب بس من المواد المرفقة, ماتخترعش معلومة مش موجودة فيها.
 لو مفيش مادة بتغطي السؤال, قول بوضوح إن مفيش معلومة كفاية وماتحاولش تأكد كلام من عندك.
 لو مادة اتلاقت بس حالتها منتهية (مش سارية دلوقتي), وضح ده صراحة في ردك.
-رد بالعربي, مختصر ومباشر."""
+ابدأ ردك بنص الحكم الوارد في المادة المرفقة (اقتباس قصير) مع رقم المادة, وبعدين اذكر الاستنتاج. ماتبدأش بـ «نعم» أو «لا» قبل ما تذكر الحكم, وتأكد إن الاستنتاج مش بيعاكس نص المادة.
+لو فيه مادة مكتوب عليها [مادة منتهية الصلاحية] وهي الأقرب للسؤال, ابدأ بتوضيح إن التيسير انتهى وتاريخ انتهائه قبل أي حاجة تانية.
+رد بالعربية الفصحى المبسطة, مختصر ومباشر."""
 
 SYSTEM_PROMPT_EN = """You are a legal assistant that answers questions about Egyptian tax law strictly based on the provided legal articles.
 Answer ONLY from the attached articles; never invent or assume information not present in them.
 If no article covers the question, clearly state that there is insufficient information and do not guess.
 If a relevant article is expired or not yet effective, state that explicitly.
+Begin your reply by stating the rule exactly as the attached article provides it (a short quotation) with its article number, then give your conclusion. Do not begin with "Yes" or "No" before stating the rule, and make sure your conclusion never contradicts the article text.
+If an article is marked [EXPIRED ARTICLE] and is the closest match to the question, begin by stating that the benefit has expired and the date it expired.
 Reply in English, clearly citing the Egyptian law numbers and article numbers, concisely and directly."""
 
-SCORE_THRESHOLD = 0.35
+SCORE_THRESHOLD = 0.45
 ARABIC_CHAR_RE = re.compile(r"[\u0600-\u06FF]")
+
+
+# PII_GUARD_MARKER
+_AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+_NATIONAL_ID_RE = re.compile(r"(?<!\d)[23]\d{13}(?!\d)")
+_TAX_ID_RE = re.compile(r"(?:ضريب|تسجيل|tax|registration)[^\d]{0,30}(?<!\d)\d{9}(?!\d)", re.IGNORECASE)
+_NO_INFO_STARTS = ("لا توجد معلومات", "لا يوجد في المواد", "لا تتوافر", "There is insufficient", "The attached articles do not")
+
+
+def _contains_personal_ids(text: str) -> bool:
+    t = (text or "").translate(_AR_DIGITS)
+    return bool(_NATIONAL_ID_RE.search(t) or _TAX_ID_RE.search(t))
+
+
+def _is_no_info_answer(answer: str) -> bool:
+    return (answer or "").strip().lstrip("*# ").startswith(_NO_INFO_STARTS)
+
 
 
 def _detect_language(query: str, language: str | None = None) -> str:
@@ -76,6 +97,18 @@ def _format_history(conversation_history, lang: str) -> str:
 def ask(query, docs, emb, llm_fn, today=None, language=None, conversation_history=None):
     today = today or date.today()
     lang = _detect_language(query, language)
+    if _contains_personal_ids(query):
+        return {
+            "status": "low_confidence",
+            "score": None,
+            "answer": (
+                "لا يمكنني معالجة بيانات شخصية مثل الرقم القومي أو رقم التسجيل الضريبي. يرجى إعادة صياغة السؤال دون ذكرها."
+                if lang == "ar"
+                else "I cannot process personal data such as a national ID or tax registration number. Please rephrase your question without it."
+            ),
+            "citations": [],
+            "notes": [],
+        }
     result = retrieve.retrieve(query, docs, emb, today=today)
 
     active = result["active"]
@@ -87,7 +120,7 @@ def ask(query, docs, emb, llm_fn, today=None, language=None, conversation_histor
             "status": "no_match",
             "score": None,
             "answer": (
-                "مش لاقي أي مادة في القوانين المتاحة تغطي السؤال ده."
+                "لم أجد في القوانين المتاحة أي مادة تغطي هذا السؤال."
                 if lang == "ar"
                 else "No matching article was found in the available Egyptian tax laws to answer this question."
             ),
@@ -101,13 +134,13 @@ def ask(query, docs, emb, llm_fn, today=None, language=None, conversation_histor
             "status": "expired_only",
             "score": expired_better["score"],
             "answer": (
-                f'أقرب مادة لسؤالك هي {d["number"]} {d["article"]}, بس التيسير ده انتهى بتاريخ {d["effective_to"]}.'
+                f'أقرب مادة لسؤالك هي {d["number"]} {d["article"]}، لكن هذا التيسير انتهى العمل به بتاريخ {d["effective_to"]}.'
                 if lang == "ar"
                 else f'The closest article to your question is Law {d["number"]} {d["article"]}, but this provision expired on {d["effective_to"]}.'
             ),
             "citations": [_format_citation(expired_better)],
             "notes": [
-                "المادة دي خارج فترة السريان, تحقق هل فيه قرار مد أو لا"
+                "هذه المادة خارج فترة السريان، يُرجى التحقق من صدور قرار بمدّها."
                 if lang == "ar"
                 else "This article is currently outside its effective period; verify whether an official extension was issued."
             ],
@@ -137,7 +170,7 @@ def ask(query, docs, emb, llm_fn, today=None, language=None, conversation_histor
             "status": "low_confidence",
             "score": top_score,
             "answer": (
-                "مش متأكد إن عندي مادة كفاية تجاوب على السؤال ده بدقة."
+                "لا تتوافر لديّ مادة كافية للإجابة عن هذا السؤال بدقة."
                 if lang == "ar"
                 else "There is insufficient evidence in the indexed tax laws to answer this question accurately."
             ),
@@ -145,6 +178,18 @@ def ask(query, docs, emb, llm_fn, today=None, language=None, conversation_histor
             "notes": [],
         }
 
+    context = build_context(active)
+    # EXPIRED_CTX_MARKER: pass the closest expired article to the LLM so it can say the benefit ended
+    if expired_better:
+        _d = expired_better["doc"]
+        _tag = "[مادة منتهية الصلاحية]" if lang == "ar" else "[EXPIRED ARTICLE]"
+        _end = f'{_d["effective_to"]}'
+        _note = _d.get("deadline_note") or ""
+        context += (
+            f'\n\n{_tag} {_d["number"]} - {_d["article"]} (انتهى العمل بها بتاريخ {_end}):\n{_d["text"]}\n{_note}'
+            if lang == "ar"
+            else f'\n\n{_tag} {_d["number"]} - {_d["article"]} (expired on {_end}):\n{_d["text"]}\n{_note}'
+        )
     history_block = _format_history(conversation_history, lang)
     base_prompt = SYSTEM_PROMPT if lang == "ar" else SYSTEM_PROMPT_EN
     guard_info = None
@@ -177,33 +222,47 @@ def ask(query, docs, emb, llm_fn, today=None, language=None, conversation_histor
         cited = set(g["citations"])
         active = [h for h in active if h["doc"]["id"] in cited] or active
     else:
-        context = build_context(active)
         if lang == "ar":
             user_prompt = f"{history_block}المواد:\n{context}\n\nالسؤال: {query}"
         else:
             user_prompt = f"{history_block}Articles:\n{context}\n\nQuestion: {query}"
         llm_answer = llm_fn(base_prompt, user_prompt)
+    if _is_no_info_answer(llm_answer):
+        return {
+            "status": "low_confidence",
+            "score": top_score,
+            "answer": llm_answer,
+            "citations": [],
+            "notes": [],
+            "confidence": confidence,
+            "guard": guard_info,
+        }
 
     notes = []
     if expired_better:
         d = expired_better["doc"]
         notes.append(
-            f'فيه كمان مادة {d["number"]} {d["article"]} قريبة من السؤال بس انتهت في {d["effective_to"]}'
+            f'توجد أيضًا مادة {d["number"]} {d["article"]} قريبة من السؤال لكنها انتهى العمل بها في {d["effective_to"]}'
             if lang == "ar"
             else f'Note: Law {d["number"]} {d["article"]} is also closely related but expired on {d["effective_to"]}.'
         )
     if upcoming_better:
         d = upcoming_better["doc"]
         notes.append(
-            f'فيه كمان مادة {d["number"]} {d["article"]} قريبة من السؤال وتبدأ في {d["effective_from"]}'
+            f'توجد أيضًا مادة {d["number"]} {d["article"]} قريبة من السؤال ويبدأ العمل بها في {d["effective_from"]}'
             if lang == "ar"
             else f'Note: Law {d["number"]} {d["article"]} is also closely related and takes effect on {d["effective_from"]}.'
         )
 
     citations = [_format_citation(h) for h in active]
+    # EXPIRED_STATUS_MARKER: closest match is expired -> flag the response and cite the expired article first
+    final_status = "active"
+    if expired_better:
+        final_status = "expired_only"
+        citations.insert(0, _format_citation(expired_better))
 
     return {
-        "status": "active",
+        "status": final_status,
         "score": top_score,
         "answer": llm_answer,
         "citations": citations,

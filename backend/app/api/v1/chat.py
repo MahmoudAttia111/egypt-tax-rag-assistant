@@ -153,7 +153,15 @@ def ask_assistant(
     if payload.as_of_date:
         ref_date = date.fromisoformat(payload.as_of_date)
 
-    lang_hint = payload.language
+    typed_question = payload.question.strip()
+    ar_chars = sum("\u0600" <= c <= "\u06FF" for c in typed_question)
+    en_chars = sum(c.isascii() and c.isalpha() for c in typed_question)
+    if ar_chars > en_chars:
+        lang_hint = "ar"
+    elif en_chars > ar_chars:
+        lang_hint = "en"
+    else:
+        lang_hint = payload.language
     started = time.perf_counter()
     try:
         rag_result = rag_service.ask(

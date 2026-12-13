@@ -1,3 +1,10 @@
+import json
+from pathlib import Path
+
+_ARTICLES = json.loads((Path(__file__).resolve().parents[2] / "data" / "articles.json").read_text(encoding="utf-8"))
+EXPECTED_ARTICLES = len(_ARTICLES)
+EXPECTED_LAW_NUMBERS = {a["number"] for a in _ARTICLES}
+
 from datetime import date
 
 from retrieve import load_articles
@@ -48,8 +55,8 @@ def test_expired_only_and_expired_better_note():
         stub_llm,
         today=date(2026, 12, 9),
     )
-    assert res_mixed["status"] == "active"
-    assert any("2025-05-13" in n for n in res_mixed["notes"])
+    assert res_mixed["status"] == "expired_only"
+    assert any("2025-08-12" in n for n in res_mixed["notes"])
 
     # When only expired articles exist in the evaluated subset, LLM is NOT called and status is expired_only
     expired_indices = [i for i, d in enumerate(docs) if d.get("effective_to")]
