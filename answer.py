@@ -23,6 +23,23 @@ SCORE_THRESHOLD = 0.45
 ARABIC_CHAR_RE = re.compile(r"[\u0600-\u06FF]")
 
 
+# PII_GUARD_MARKER
+_AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+_NATIONAL_ID_RE = re.compile(r"(?<!\d)[23]\d{13}(?!\d)")
+_TAX_ID_RE = re.compile(r"(?:ضريب|تسجيل|tax|registration)[^\d]{0,30}(?<!\d)\d{9}(?!\d)", re.IGNORECASE)
+_NO_INFO_STARTS = ("لا توجد معلومات", "لا يوجد في المواد", "لا تتوافر", "There is insufficient", "The attached articles do not")
+
+
+def _contains_personal_ids(text: str) -> bool:
+    t = (text or "").translate(_AR_DIGITS)
+    return bool(_NATIONAL_ID_RE.search(t) or _TAX_ID_RE.search(t))
+
+
+def _is_no_info_answer(answer: str) -> bool:
+    return (answer or "").strip().lstrip("*# ").startswith(_NO_INFO_STARTS)
+
+
+
 def _detect_language(query: str, language: str | None = None) -> str:
     if language in ("ar", "en"):
         return language
@@ -78,6 +95,18 @@ def _format_history(conversation_history, lang: str) -> str:
 def ask(query, docs, emb, llm_fn, today=None, language=None, conversation_history=None):
     today = today or date.today()
     lang = _detect_language(query, language)
+    if _contains_personal_ids(query):
+        return {
+            "status": "low_confidence",
+            "score": None,
+            "answer": (
+                "لا يمكنني معالجة بيانات شخصية مثل الرقم القومي أو رقم التسجيل الضريبي. يرجى إعادة صياغة السؤال دون ذكرها."
+                if lang == "ar"
+                else "I cannot process personal data such as a national ID or tax registration number. Please rephrase your question without it."
+            ),
+            "citations": [],
+            "notes": [],
+        }
     result = retrieve.retrieve(query, docs, emb, today=today)
 
     active = result["active"]
@@ -168,6 +197,8 @@ def ask(query, docs, emb, llm_fn, today=None, language=None, conversation_histor
         sys_prompt = SYSTEM_PROMPT_EN
 
     llm_answer = llm_fn(sys_prompt, user_prompt)
+    if _is_no_info_answer(llm_answer):
+        return {"status": "low_confidence", "score": top_score, "answer": llm_answer, "citations": [], "notes": []}
 
     notes = []
     if expired_better:
