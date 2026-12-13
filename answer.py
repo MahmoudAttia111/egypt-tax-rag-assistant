@@ -9,7 +9,7 @@ SYSTEM_PROMPT = """أنت مساعد قانوني بيجاوب بس على أس�
 لو مادة اتلاقت بس حالتها منتهية (مش سارية دلوقتي), وضح ده صراحة في ردك.
 ابدأ ردك بنص الحكم الوارد في المادة المرفقة (اقتباس قصير) مع رقم المادة, وبعدين اذكر الاستنتاج. ماتبدأش بـ «نعم» أو «لا» قبل ما تذكر الحكم, وتأكد إن الاستنتاج مش بيعاكس نص المادة.
 لو فيه مادة مكتوب عليها [مادة منتهية الصلاحية] وهي الأقرب للسؤال, ابدأ بتوضيح إن التيسير انتهى وتاريخ انتهائه قبل أي حاجة تانية.
-رد بالعربي, مختصر ومباشر."""
+رد بالعربية الفصحى المبسطة, مختصر ومباشر."""
 
 SYSTEM_PROMPT_EN = """You are a legal assistant that answers questions about Egyptian tax law strictly based on the provided legal articles.
 Answer ONLY from the attached articles; never invent or assume information not present in them.
@@ -89,7 +89,7 @@ def ask(query, docs, emb, llm_fn, today=None, language=None, conversation_histor
             "status": "no_match",
             "score": None,
             "answer": (
-                "مش لاقي أي مادة في القوانين المتاحة تغطي السؤال ده."
+                "لم أجد في القوانين المتاحة أي مادة تغطي هذا السؤال."
                 if lang == "ar"
                 else "No matching article was found in the available Egyptian tax laws to answer this question."
             ),
@@ -103,13 +103,13 @@ def ask(query, docs, emb, llm_fn, today=None, language=None, conversation_histor
             "status": "expired_only",
             "score": expired_better["score"],
             "answer": (
-                f'أقرب مادة لسؤالك هي {d["number"]} {d["article"]}, بس التيسير ده انتهى بتاريخ {d["effective_to"]}.'
+                f'أقرب مادة لسؤالك هي {d["number"]} {d["article"]}، لكن هذا التيسير انتهى العمل به بتاريخ {d["effective_to"]}.'
                 if lang == "ar"
                 else f'The closest article to your question is Law {d["number"]} {d["article"]}, but this provision expired on {d["effective_to"]}.'
             ),
             "citations": [_format_citation(expired_better)],
             "notes": [
-                "المادة دي خارج فترة السريان, تحقق هل فيه قرار مد أو لا"
+                "هذه المادة خارج فترة السريان، يُرجى التحقق من صدور قرار بمدّها."
                 if lang == "ar"
                 else "This article is currently outside its effective period; verify whether an official extension was issued."
             ],
@@ -139,7 +139,7 @@ def ask(query, docs, emb, llm_fn, today=None, language=None, conversation_histor
             "status": "low_confidence",
             "score": top_score,
             "answer": (
-                "مش متأكد إن عندي مادة كفاية تجاوب على السؤال ده بدقة."
+                "لا تتوافر لديّ مادة كافية للإجابة عن هذا السؤال بدقة."
                 if lang == "ar"
                 else "There is insufficient evidence in the indexed tax laws to answer this question accurately."
             ),
@@ -173,14 +173,14 @@ def ask(query, docs, emb, llm_fn, today=None, language=None, conversation_histor
     if expired_better:
         d = expired_better["doc"]
         notes.append(
-            f'فيه كمان مادة {d["number"]} {d["article"]} قريبة من السؤال بس انتهت في {d["effective_to"]}'
+            f'توجد أيضًا مادة {d["number"]} {d["article"]} قريبة من السؤال لكنها انتهى العمل بها في {d["effective_to"]}'
             if lang == "ar"
             else f'Note: Law {d["number"]} {d["article"]} is also closely related but expired on {d["effective_to"]}.'
         )
     if upcoming_better:
         d = upcoming_better["doc"]
         notes.append(
-            f'فيه كمان مادة {d["number"]} {d["article"]} قريبة من السؤال وتبدأ في {d["effective_from"]}'
+            f'توجد أيضًا مادة {d["number"]} {d["article"]} قريبة من السؤال ويبدأ العمل بها في {d["effective_from"]}'
             if lang == "ar"
             else f'Note: Law {d["number"]} {d["article"]} is also closely related and takes effect on {d["effective_from"]}.'
         )
