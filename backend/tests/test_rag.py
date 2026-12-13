@@ -55,7 +55,7 @@ def test_expired_only_and_expired_better_note():
         today=date(2026, 12, 9),
     )
     assert res_mixed["status"] == "expired_only"
-    assert any("2025-05-13" in n for n in res_mixed["notes"])
+    assert any("2025-08-12" in n for n in res_mixed["notes"])
 
     # When only expired articles exist in the evaluated subset, LLM is NOT called and status is expired_only
     expired_indices = [i for i, d in enumerate(docs) if d.get("effective_to")]
