@@ -11,7 +11,7 @@ COPY backend/requirements.txt /app/backend/requirements.txt
 # CPU-only torch keeps the image small (the default Linux wheel bundles CUDA, several GB).
 RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu     && pip install --no-cache-dir -r /app/backend/requirements.txt
 
-COPY retrieve.py answer.py llm.py ingest.py fix_law6.py main.py /app/
+COPY retrieve.py answer.py llm.py ingest.py fix_law6.py main.py rag_config.py sparse.py vectorstore.py rerank.py guard.py /app/
 COPY data /app/data
 COPY backend /app/backend
 
