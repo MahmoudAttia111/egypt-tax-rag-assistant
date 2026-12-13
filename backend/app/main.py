@@ -56,6 +56,12 @@ async def lifespan(_app: FastAPI):
     _seed_configured_admin()
     rag_service.ensure_initialized()
     logger.info("Taxora AI initialized with %s legal articles.", rag_service.docs_count)
+    try:
+        import retrieve as _retrieve
+        _retrieve.get_model().encode(["warm-up"], normalize_embeddings=True)
+        logger.info("Embedding model warmed up.")
+    except Exception as exc:  # warm-up must never block startup
+        logger.warning("Embedding warm-up skipped: %s", exc)
     yield
 
 
