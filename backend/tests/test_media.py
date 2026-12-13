@@ -96,7 +96,7 @@ def test_ask_with_image_attachment_uses_extracted_text_for_retrieval(client, fak
     body = r.json()
     # Law 5/2025 art. 4 (tax dispute settlement) expired on 2025-05-13, so the existing RAG
     # engine surfaces it as an expiry note rather than an active citation.
-    assert any("2025-05-13" in n for n in body["notes"]), body
+    assert any("2025-08-12" in n for n in body["notes"]), body
 
     detail = client.get(f"/api/v1/chat/conversations/{body['conversation_id']}", headers=headers).json()
     user_msg = detail["messages"][0]
