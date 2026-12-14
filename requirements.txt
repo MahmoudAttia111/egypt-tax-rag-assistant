@@ -14,5 +14,3 @@ email-validator
 python-multipart
 pdfplumber
 psycopg2-binary
-chromadb
-rank-bm25

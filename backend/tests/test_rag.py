@@ -7,7 +7,6 @@ EXPECTED_LAW_NUMBERS = {a["number"] for a in _ARTICLES}
 
 from datetime import date
 
-from retrieve import load_articles
 import answer
 import retrieve
 
@@ -27,7 +26,7 @@ def test_effective_date_status_detection():
 def test_real_retrieval_law6_tax_rate():
     docs = retrieve.load_articles()
     emb = retrieve.build_index(docs)
-    assert len(docs) == len(load_articles())
+    assert len(docs) == EXPECTED_ARTICLES
 
     res = retrieve.retrieve(
         "مشروعي حجم أعماله السنوي 3 مليون جنيه، نسبة الضريبة كام؟",
@@ -118,12 +117,12 @@ def test_low_confidence_no_hallucination():
 def test_legacy_endpoints(client):
     root_resp = client.get("/")
     assert root_resp.status_code == 200
-    assert root_resp.json()["articles_loaded"] == len(load_articles())
+    assert root_resp.json()["articles_loaded"] == EXPECTED_ARTICLES
 
     art_resp = client.get("/articles")
     assert art_resp.status_code == 200
     articles = art_resp.json()["articles"]
-    assert len(articles) == len(load_articles())
+    assert len(articles) == EXPECTED_ARTICLES
     assert {"id", "law_id", "number", "article", "effective_from", "effective_to", "status"} <= set(articles[0].keys())
 
     ask_resp = client.post("/ask", json={"question": "ما هي نسبة الضريبة لمشروع حجم أعماله 3 مليون جنيه؟"})
