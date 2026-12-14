@@ -1,8 +1,6 @@
 import json
 from pathlib import Path
 
-from retrieve import load_articles
-
 _ARTICLES = json.loads((Path(__file__).resolve().parents[2] / "data" / "articles.json").read_text(encoding="utf-8"))
 EXPECTED_ARTICLES = len(_ARTICLES)
 EXPECTED_LAW_NUMBERS = {a["number"] for a in _ARTICLES}
@@ -23,7 +21,7 @@ def test_admin_rbac_and_operations(client):
 
     stats = client.get("/api/v1/admin/stats", headers=admin_headers)
     assert stats.status_code == 200
-    assert stats.json()["total_articles_indexed"] == len(load_articles())
+    assert stats.json()["total_articles_indexed"] == EXPECTED_ARTICLES
     assert stats.json()["total_users"] >= 2
 
     users = client.get("/api/v1/admin/users", headers=admin_headers)
